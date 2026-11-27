@@ -19,7 +19,7 @@ fn minmax<T: Ord>(p: T, q: T) -> [T; 2] {
 }
 
 /// A wire.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Wire {
     /// The lowermost X coordinate of the wire.
@@ -27,6 +27,8 @@ pub struct Wire {
     /// The lowermost Y coordinate of the wire.
     y: Axis,
     /// The length of the wire.
+    /// 
+    /// Note that the endpoints of a valid wire must not overflow.
     length: NonZero<Axis>,
     /// Whether the wire is horizontal or vertical.
     #[cfg_attr(feature="serde", serde(rename = "isHorizontal"))]
@@ -34,21 +36,14 @@ pub struct Wire {
 }
 impl Wire {
     /// Creates a new Wire, returning None if `length` would result in overflowing coordinates.
-    pub fn new(x: Axis, y: Axis, length: Axis, horizontal: bool) -> Option<Self> {
-        let acceptable = match horizontal {
-            true  => x.checked_add(length).is_some(),
-            false => y.checked_add(length).is_some()
-        };
+    pub const fn new(x: Axis, y: Axis, length: Axis, horizontal: bool) -> Option<Self> {
+        let Some(length) = NonZero::new(length) else { return None };
+        let Some(_) = (match horizontal {
+            true  => length.checked_add(x),
+            false => length.checked_add(y)
+        }) else { return None };
 
-        acceptable.then_some(Self { x, y, length: NonZero::new(length)?, horizontal })
-    }
-    /// Returns a wire from parameters, assuming all conditions are correct.
-    /// 
-    /// Panics if not.
-    fn new_raw(x: Axis, y: Axis, length: NonZero<Axis>, horizontal: bool) -> Self {
-        let _ = x.strict_add(length.get());
-        let _ = y.strict_add(length.get());
-        Self { x, y, length, horizontal }
+        Some(Self { x, y, length, horizontal })
     }
 
     /// Constructs a wire out of endpoints, returning None if not 1D.
