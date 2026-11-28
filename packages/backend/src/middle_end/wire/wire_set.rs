@@ -819,6 +819,68 @@ mod tests {
     }
     
     #[test]
+    fn wireset_add_on_cross_nothing() {
+        let mut keygen = Keygen::new();
+        let mut ws = WireSet::default();
+
+        let [n10, n12, n11, n01, n21] = [
+            (2, 1), (2, 3), (2, 2), (1, 2), (3, 2)
+        ];
+
+        // Add edges ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        let k0 = ws.add_wire(w(n10, n12), &mut keygen)
+            .expect("Expected first wire add to be successful and require no joins");
+        let k1 = ws.add_wire(w(n01, n21), &mut keygen)
+            .expect("Expected second wire add to be successful and require no joins");
+        assert_ne!(k0, k1);
+
+        assert!(ws.add_wire(w(n11, n10), &mut keygen).is_none());
+        assert!(ws.add_wire(w(n11, n12), &mut keygen).is_none());
+        assert!(ws.add_wire(w(n11, n01), &mut keygen).is_none());
+        assert!(ws.add_wire(w(n11, n21), &mut keygen).is_none());
+
+        // Check wire set was constructed correctly
+        assert_graph_nodes(&ws.graph, [n10, n12, n01, n21]);
+
+        let edges @ [e0, e1] = [(n10, n12), (n01, n21)];
+        assert_graph_edges(&ws.graph, [
+            (k0, vec![e0]),
+            (k1, vec![e1])
+        ]);
+        assert_range_map(&ws.ranges, edges);
+    }
+    
+    #[test]
+    fn wireset_add_on_cross_something() {
+        let mut keygen = Keygen::new();
+        let mut ws = WireSet::default();
+
+        let [n10, n12, n11, n01, n21, n31, n13] = [
+            (2, 1), (2, 3), (2, 2), (1, 2), (3, 2), (4, 2), (2, 5)
+        ];
+
+        // Add edges ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        let k0 = ws.add_wire(w(n10, n12), &mut keygen)
+            .expect("Expected first wire add to be successful and require no joins");
+        let k1 = ws.add_wire(w(n01, n21), &mut keygen)
+            .expect("Expected second wire add to be successful and require no joins");
+        assert_ne!(k0, k1);
+
+        assert_eq!(ws.add_wire(w(n11, n31), &mut keygen), Some(k1));
+        assert_eq!(ws.add_wire(w(n11, n13), &mut keygen), Some(k0));
+
+        // Check wire set was constructed correctly
+        assert_graph_nodes(&ws.graph, [n10, n13, n01, n31]);
+
+        let edges @ [e0, e1] = [(n10, n13), (n01, n31)];
+        assert_graph_edges(&ws.graph, [
+            (k0, vec![e0]),
+            (k1, vec![e1])
+        ]);
+        assert_range_map(&ws.ranges, edges);
+    }
+
+    #[test]
     fn wireset_remove_basic() {
         let mut keygen = Keygen::new();
         let mut ws = WireSet::default();
