@@ -2,14 +2,13 @@ use std::collections::BTreeMap;
 use std::num::NonZero;
 
 use crate::middle_end::{Axis, Coord};
-use crate::middle_end::wire::{Wire, minmax};
+use crate::middle_end::wire::Wire;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdjDir {
     XNext, YNext, XPrev, YPrev
 }
 impl AdjDir {
-    const NEXT: [Self; 2] = [Self::XNext, Self::YNext];
     const ALL: [Self; 4] = [Self::XNext, Self::YNext, Self::XPrev, Self::YPrev];
 
     fn move_coord(self, c: Coord, dist: Axis) -> Option<Coord> {
@@ -108,30 +107,34 @@ impl WireRangeMap {
         self.points.entry(x).or_default().entry(y).or_default()
     }
 
+    /// Gets all points defined by the map in the specified bounds.
+    fn points_in_region<XR, YR>(&self, xrange: XR, yrange: YR) -> impl DoubleEndedIterator<Item = (Coord, &WireAdjacents)>
+        where XR: std::ops::RangeBounds<Axis>, YR: std::ops::RangeBounds<Axis> + Clone
+    {
+        self.points.range(xrange)
+            .flat_map(move |(&x, m)| m.range(yrange.clone()).map(move |(&y, e)| ((x, y), e)))
+    }
+
     /// Finds all of the points in the map, starting at (and including) coord `c` and moving in direction `dir`.
     fn ray(&self, c: Coord, dir: AdjDir) -> impl Iterator<Item=(Coord, &WireAdjacents)> {
-        enum It4<A, B, C, D> { A(A), B(B), C(Option<C>), D(Option<D>) }
-        impl<A: Iterator, B: Iterator<Item = A::Item>, C: Iterator<Item = A::Item>, D: Iterator<Item = A::Item>> Iterator for It4<A, B, C, D> {
+        enum It2<A, B> { A(A), B(B) }
+        impl<A: Iterator, B: Iterator<Item = A::Item>> Iterator for It2<A, B> {
             type Item = A::Item;
         
             fn next(&mut self) -> Option<Self::Item> {
                 match self {
-                    It4::A(it) => it.next(),
-                    It4::B(it) => it.next(),
-                    It4::C(it) => it.as_mut()?.next(),
-                    It4::D(it) => it.as_mut()?.next(),
+                    It2::A(it) => it.next(),
+                    It2::B(it) => it.next()
                 }
             }
         }
-
+        
         let (x, y) = c;
-        let xsearch = move |(&nx, m)| Some(((nx, y), BTreeMap::get(m, &y)?));
-        let ywrap = move |(&ny, e)| ((x, ny), e);
         match dir {
-            AdjDir::XNext => It4::A(self.points.range(x..).filter_map(xsearch)),
-            AdjDir::XPrev => It4::B(self.points.range(..=x).rev().filter_map(xsearch)),
-            AdjDir::YNext => It4::C(self.points.get(&x).map(|m| m.range(y..).map(ywrap))),
-            AdjDir::YPrev => It4::D(self.points.get(&x).map(|m| m.range(..=y).rev().map(ywrap))),
+            AdjDir::XNext => It2::A(self.points_in_region(x..=Axis::MAX, y..=y)),
+            AdjDir::YNext => It2::A(self.points_in_region(x..=x, y..=Axis::MAX)),
+            AdjDir::XPrev => It2::B(self.points_in_region(Axis::MIN..=x, y..=y).rev()),
+            AdjDir::YPrev => It2::B(self.points_in_region(x..=x, Axis::MIN..=y).rev()),
         }
     }
 
@@ -153,8 +156,8 @@ impl WireRangeMap {
             },
             p => p
         }?;
-        let w = adj.get_wire(s, dnext)?;
-        w.contains(c).then_some(w)
+
+        adj.get_wire(s, dnext).filter(|w| w.contains(c))
     }
     /// Gets all of the wires at the coord
     /// (including those that the coord is not an endpoint of).
@@ -171,52 +174,18 @@ impl WireRangeMap {
             .chain(y_ind)
     }
 
-    fn range<XR, YR>(&self, xrange: XR, yrange: YR) -> impl Iterator<Item = (Coord, &WireAdjacents)>
-        where XR: std::ops::RangeBounds<Axis>, YR: std::ops::RangeBounds<Axis> + Clone
-    {
-        self.points.range(xrange)
-            .flat_map(move |(&x, m)| m.range(yrange.clone()).map(move |(&y, e)| ((x, y), e)))
-    }
-    /// Gets all of the wires fully enveloped in the rectangle formed by points p and q.
-    fn wires_in_bound(&self, p: Coord, q: Coord) -> impl Iterator<Item = Wire> {
-        let (px, py) = p;
-        let (qx, qy) = q;
-        let [min_x, max_x] = minmax(px, qx);
-        let [min_y, max_y] = minmax(py, qy);
-        
-        fn in_bounds(c: Coord, min_x: Axis, max_x: Axis, min_y: Axis, max_y: Axis) -> bool {
-            let (x, y) = c;
-            min_x <= x && x <= max_x && min_y <= y && y <= max_y
-        }
-
-        self.range(min_x..=max_x, min_y..=max_y).flat_map(move |(c0, &a)| {
-            let mut adjs = a;
-            std::iter::from_fn(move || {
-                for d in AdjDir::NEXT {
-                    if let Some(len) = adjs[d].take()
-                        && let c1 = d.move_coord(c0, len.get()).expect("next endpoint should have existed")
-                        && in_bounds(c1, min_x, max_x, min_y, max_y)
-                    {
-                        return Some(Wire::from_endpoints(c0, c1).expect("wire should have existed"));
-                    }
-                }
-
-                None
-            })
-        })
-    }
-
     /// Gets all the wires which overlap with the specified wire, on the same axis.
-    pub fn parallel_overlapping_wires(&self, w: Wire) -> impl Iterator<Item = Wire> {
-        let [p, q] = w.endpoints();
+    pub fn parallel_overlapping_wires(&self, w: Wire) -> impl DoubleEndedIterator<Item = Wire> {
+        let [s, q @ (qx, qy)] = w.endpoints();
         
         let horizontal = w.horizontal();
-        let p = self.parallel_containing_wire(p, horizontal)
-            .map_or(p, |w| w.endpoints()[0]);
-        let q = self.parallel_containing_wire(q, horizontal)
-            .map_or(q, |w| w.endpoints()[1]);
+        let (px, py) = self.parallel_containing_wire(s, horizontal)
+            .map_or(s, |w| w.endpoints()[0]);
+        let [_, dnext] = AdjDir::prev_next(horizontal);
 
-        self.wires_in_bound(p, q)
+        self.points_in_region(px..=qx, py..=qy)
+            .filter(move |&(c, _)| c != q)
+            .filter_map(move |(c, a)| a.get_wire(c, dnext))
     }
     
     /// Adds a wire to the range map.
