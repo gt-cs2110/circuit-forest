@@ -1,10 +1,11 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use petgraph::prelude::UnGraphMap;
-use petgraph::visit::{Bfs, Walker};
+use petgraph::visit::{Bfs, GraphBase, Walker};
 
 use crate::engine::ValueKey;
 use crate::middle_end::string_interner::TunnelSymbol;
+use crate::middle_end::wire::range_map::CoordNeighbors;
 use crate::middle_end::wire::{Wire, WireRangeMap};
 use crate::middle_end::{ComponentKey, Coord};
 
@@ -18,7 +19,6 @@ pub enum MeshKey {
     Port(ComponentKey, usize),
     /// A tunnel label, which links to the ports of all tunnels with that label.
     Tunnel(TunnelSymbol),
-
 }
 impl From<Coord> for MeshKey {
     fn from(value: Coord) -> Self {
@@ -34,6 +34,122 @@ impl From<(ComponentKey, usize)> for MeshKey {
 impl From<TunnelSymbol> for MeshKey {
     fn from(value: TunnelSymbol) -> Self {
         Self::Tunnel(value)
+    }
+}
+impl From<ConnKey> for MeshKey {
+    fn from(value: ConnKey) -> Self {
+        match value {
+            ConnKey::Port(c, i) => MeshKey::Port(c, i),
+            ConnKey::Tunnel(s) => MeshKey::Tunnel(s),
+        }
+    }
+}
+
+/// A key to attach onto the wire set graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ConnKey {
+    /// A component port.
+    Port(ComponentKey, usize),
+    /// A tunnel label, which links to the ports of all tunnels with that label.
+    Tunnel(TunnelSymbol),
+}
+impl TryFrom<MeshKey> for ConnKey {
+    type Error = Coord;
+
+    fn try_from(value: MeshKey) -> Result<Self, Self::Error> {
+        match value {
+            MeshKey::WireJoint(c) => Err(c),
+            MeshKey::Port(c, i) => Ok(ConnKey::Port(c, i)),
+            MeshKey::Tunnel(s) => Ok(ConnKey::Tunnel(s)),
+        }
+    }
+}
+
+fn edge_key(p: MeshKey, q: MeshKey) -> [MeshKey; 2] {
+    use super::minmax;
+    minmax(p, q)
+}
+struct WireSetI2 {
+    ranges: WireRangeMap,
+    
+    wires: HashMap<Coord, Vec<ConnKey>>,
+    conns: HashMap<ConnKey, Vec<Coord>>,
+    edges: HashMap<[MeshKey; 2], ValueKey>
+}
+impl WireSetI2 {
+    fn neighbors(&self, k: MeshKey) -> WSINeighbors<'_> {
+        match k.try_into() {
+            Ok(k) => WSINeighbors::Conn({
+                self.conns.get(&k)
+                    .map(|n| n.iter())
+                    .unwrap_or_default()
+            }),
+            Err(c) => WSINeighbors::Wire(self.ranges.neighbors(c), {
+                self.wires.get(&c)
+                    .map(|n| n.iter())
+                    .unwrap_or_default()
+            }),
+        }
+    }
+    fn edges(&self, k: MeshKey) -> impl DoubleEndedIterator<Item=(MeshKey, MeshKey, ValueKey)> {
+        self.neighbors(k)
+            .map(move |n| (k, n, self.edges[&edge_key(k, n)]))
+    }
+    fn all_edges(&self) -> impl Iterator<Item=(MeshKey, MeshKey, ValueKey)> {
+        self.edges.iter()
+            .map(|(&[m0, m1], &v)| (m0, m1, v))
+    }
+
+    fn edge_weight(&self, p: MeshKey, q: MeshKey) -> Option<ValueKey> {
+        self.edges.get(&edge_key(p, q)).copied()
+    }
+    fn edge_weight_mut(&mut self, p: MeshKey, q: MeshKey) -> Option<&mut ValueKey> {
+        self.edges.get_mut(&edge_key(p, q))
+    }
+    fn contains_node(&self, n: MeshKey) -> bool {
+        match n.try_into() {
+            Ok(k) => self.conns.contains_key(&k),
+            Err(c) => self.ranges.contains(c),
+        }
+    }
+    fn contains_edge(&self, p: MeshKey, q: MeshKey) -> bool {
+        self.edges.contains_key(&edge_key(p, q))
+    }
+    fn add_edge(&self, p: MeshKey, q: MeshKey, v: ValueKey) -> Option<ValueKey> {
+        todo!()
+    }
+    fn remove_edge(&self, p: MeshKey, q: MeshKey) -> Option<ValueKey> {
+        todo!()
+    }
+}
+impl GraphBase for WireSetI2 {
+    type NodeId = MeshKey;
+    type EdgeId = ValueKey;
+}
+enum WSINeighbors<'a> {
+    Wire(CoordNeighbors, std::slice::Iter<'a, ConnKey>),
+    Conn(std::slice::Iter<'a, Coord>),
+}
+impl Iterator for WSINeighbors<'_> {
+    type Item = MeshKey;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            WSINeighbors::Wire(it0, it1) => 
+                it0.next().map(From::from)
+                    .or_else(|| it1.next().map(|&k| k.into())),
+            WSINeighbors::Conn(iter) => iter.next().map(|&k| k.into()),
+        }
+    }
+}
+impl DoubleEndedIterator for WSINeighbors<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            WSINeighbors::Wire(it0, it1) => 
+                it1.next_back().map(|&k| k.into())
+                    .or_else(|| it0.next().map(From::from)),
+            WSINeighbors::Conn(iter) => iter.next_back().copied().map(From::from),
+        }
     }
 }
 

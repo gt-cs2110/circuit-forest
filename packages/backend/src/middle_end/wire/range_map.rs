@@ -65,18 +65,24 @@ impl std::ops::IndexMut<AdjDir> for WireAdjacents {
     }
 }
 
-struct WireAdjacentsIter(WireAdjacents);
+#[derive(Default)]
+struct WireAdjacentsIter(WireAdjacents, std::array::IntoIter<AdjDir, 4>);
 impl Iterator for WireAdjacentsIter {
     type Item = (AdjDir, NonZero<Axis>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        AdjDir::ALL
-            .into_iter()
-            .find_map(|d| Some((d, self.0[d].take()?)))
+        let d = self.1.next()?;
+        Some((d, self.0[d].take()?))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let len = self.0.len();
         (len, Some(len))
+    }
+}
+impl DoubleEndedIterator for WireAdjacentsIter {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let d = self.1.next_back()?;
+        Some((d, self.0[d].take()?))
     }
 }
 impl ExactSizeIterator for WireAdjacentsIter {}
@@ -85,9 +91,35 @@ impl IntoIterator for WireAdjacents {
     type Item = <Self::IntoIter as Iterator>::Item;
 
     fn into_iter(self) -> Self::IntoIter {
-        WireAdjacentsIter(self)
+        WireAdjacentsIter(self, AdjDir::ALL.into_iter())
     }
 }
+
+#[derive(Default)]
+pub struct CoordNeighbors {
+    adj: WireAdjacentsIter,
+    coord: Coord
+}
+impl Iterator for CoordNeighbors {
+    type Item = Coord;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (d, l) = self.adj.next()?;
+        Some(d.move_coord(self.coord, l.get()).expect("coord to exist"))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.adj.len();
+        (len, Some(len))
+    }
+}
+impl DoubleEndedIterator for CoordNeighbors {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let (d, l) = self.adj.next_back()?;
+        Some(d.move_coord(self.coord, l.get()).expect("coord to exist"))
+    }
+}
+impl ExactSizeIterator for CoordNeighbors {}
+
 
 /// Map which allows one to efficiently find parallel overlapping wires.
 #[derive(Default)]
@@ -159,9 +191,21 @@ impl WireRangeMap {
 
         adj.get_wire(s, dnext).filter(|w| w.contains(c))
     }
+
+    pub fn contains(&self, c: Coord) -> bool {
+        let (x, y) = c;
+        self.points.get(&x).is_some_and(|m| m.contains_key(&y))
+    }
+
+    pub fn neighbors(&self, coord: Coord) -> CoordNeighbors {
+        CoordNeighbors {
+            adj: self.get(coord).copied().unwrap_or_default().into_iter(),
+            coord
+        }
+    }
     /// Gets all of the wires at the coord
     /// (including those that the coord is not an endpoint of).
-    pub fn wires_at_coord(&self, c: Coord) -> impl Iterator<Item=Wire> {
+    pub fn wires_at_coord(&self, c: Coord) -> impl DoubleEndedIterator<Item=Wire> {
         let direct = self.get(c).copied().unwrap_or_default();
         let (x_ind, y_ind) = match direct.is_empty() {
             true  => (self.parallel_containing_wire(c, true), self.parallel_containing_wire(c, false)),
