@@ -91,6 +91,15 @@ impl WireAdjacents {
     fn get_wire(self, c: Coord, d: AdjDir) -> Option<Wire> {
         Some(d.ray_wire(c, self[d]?).expect("wire should have existed"))
     }
+
+    /// Checks if the edges are joinable, returning the horizontality, the (-) length, and the (+) length.
+    fn joinable(&self) -> Option<(bool, NonZero<Axis>, NonZero<Axis>)> {
+        match self.edges {
+            [Some(px), None, Some(nx), None] => Some((true, nx, px)),
+            [None, Some(py), None, Some(ny)] => Some((false, ny, py)),
+            _ => None
+        }
+    }
 }
 impl std::ops::Index<AdjDir> for WireAdjacents {
     type Output = Option<NonZero<Axis>>;
@@ -388,6 +397,38 @@ impl<T> WireRangeMap<T> {
         debug_assert!(add_result1.is_none(), "Expected forwards wire addition to succeed without conflict");
         
         Some(w)
+    }
+
+    pub fn join_wire(&mut self, c: Coord) -> Option<Wire>
+        where T: IsEmpty + Default
+    {
+        use std::collections::btree_map::Entry;
+
+        let (x, y) = c;
+        if let Entry::Occupied(mut xmap) = self.points.entry(x)
+            && let Entry::Occupied(mut e) = xmap.get_mut().entry(y)
+            && e.get().0.is_empty() // data exists = not joinable
+        {
+            let (_, adj) = e.get_mut();
+            let (horizontal, llen, rlen) = adj.joinable()?;
+    
+            e.remove();
+            if xmap.get().is_empty() {
+                xmap.remove();
+            }
+
+            let [dprev, dnext] = AdjDir::prev_next(horizontal);
+            let p = dprev.move_coord(c, llen.get()).expect("Point should exist");
+            let q = dnext.move_coord(c, rlen.get()).expect("Point should exist");
+            let w = Wire::from_endpoints(p, q).expect("Wire should exist");
+            
+            self.upsert(p).1[dnext].replace(w.length);
+            self.upsert(q).1[dprev].replace(w.length);
+
+            Some(w)
+        } else {
+            None
+        }
     }
 
     /// Gets all of the wires defined in the map.
