@@ -31,6 +31,46 @@ impl AdjDir {
         }
     }
 }
+
+pub(crate) trait IsEmpty {
+    fn is_empty(&self) -> bool;
+}
+impl<T: IsEmpty> IsEmpty for &'_ T {
+    fn is_empty(&self) -> bool {
+        (**self).is_empty()
+    }
+}
+impl IsEmpty for () {
+    fn is_empty(&self) -> bool {
+        true
+    }
+}
+impl<T> IsEmpty for Vec<T> {
+    fn is_empty(&self) -> bool {
+        self.is_empty()
+    }
+}
+impl<T> IsEmpty for Option<T> {
+    fn is_empty(&self) -> bool {
+        self.is_none()
+    }
+}
+impl<A: IsEmpty, B: IsEmpty> IsEmpty for (A, B) {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty() && self.1.is_empty()
+    }
+}
+impl IsEmpty for WireAdjacents {
+    fn is_empty(&self) -> bool {
+        (*self).is_empty()
+    }
+}
+impl<T> IsEmpty for std::collections::HashSet<T> {
+    fn is_empty(&self) -> bool {
+        self.is_empty()
+    }
+}
+type NodeEntry<T = ()> = (T, WireAdjacents);
 #[derive(Clone, Copy, Default)]
 struct WireAdjacents {
     /// Length of all wires in each direction, in order [+x, +y, -x, -y]
@@ -123,24 +163,43 @@ impl ExactSizeIterator for CoordNeighbors {}
 
 /// Map which allows one to efficiently find parallel overlapping wires.
 #[derive(Default)]
-pub struct WireRangeMap {
+pub struct WireRangeMap<T = ()> {
     /// Each node in a map[x, map[y, edges]] format
-    points: BTreeMap<Axis, BTreeMap<Axis, WireAdjacents>>,
+    points: BTreeMap<Axis, BTreeMap<Axis, NodeEntry<T>>>,
 }
-impl WireRangeMap {
-    /// Gets the adjacents for wire joint `c` (if such a joint exists).
-    fn get(&self, c: Coord) -> Option<&WireAdjacents> {
+impl<T> WireRangeMap<T> {
+    /// Gets the entry for wire joint `c`, returning None if it does not exist.
+    fn get(&self, c: Coord) -> Option<&NodeEntry<T>> {
         let (x, y) = c;
         self.points.get(&x)?.get(&y)
     }
-    /// Gets a mutable reference to the adjacents for wire joint `c`, creating it if it does not exist.
-    fn get_mut(&mut self, c: Coord) -> &mut WireAdjacents {
+    /// Gets a mutable reference to the entry for wire joint `c`, returning None if it does not exist.
+    fn get_mut(&mut self, c: Coord) -> Option<&mut NodeEntry<T>> {
+        let (x, y) = c;
+        self.points.get_mut(&x)?.get_mut(&y)
+    }
+    /// Gets a mutable reference to the entry for wire joint `c`, creating it if it does not exist.
+    fn upsert(&mut self, c: Coord) -> &mut NodeEntry<T>
+        where T: Default
+    {
         let (x, y) = c;
         self.points.entry(x).or_default().entry(y).or_default()
     }
 
+    pub fn get_data(&self, c: Coord) -> Option<&T> {
+        Some(&self.get(c)?.0)
+    }
+    pub fn get_data_mut(&mut self, c: Coord) -> Option<&mut T> {
+        Some(&mut self.get_mut(c)?.0)
+    }
+    /// Gets the adjacents for wire joint `c`, 
+    /// returning an empty adjacents list if `c` does not exist.
+    fn get_adjacents(&self, c: Coord) -> WireAdjacents {
+        self.get(c).map_or_else(Default::default, |&(_, a)| a)
+    }
+
     /// Gets all points defined by the map in the specified bounds.
-    fn points_in_region<XR, YR>(&self, xrange: XR, yrange: YR) -> impl DoubleEndedIterator<Item = (Coord, &WireAdjacents)>
+    fn points_in_region<XR, YR>(&self, xrange: XR, yrange: YR) -> impl DoubleEndedIterator<Item = (Coord, &NodeEntry<T>)>
         where XR: std::ops::RangeBounds<Axis>, YR: std::ops::RangeBounds<Axis> + Clone
     {
         self.points.range(xrange)
@@ -148,7 +207,7 @@ impl WireRangeMap {
     }
 
     /// Finds all of the points in the map, starting at (and including) coord `c` and moving in direction `dir`.
-    fn ray(&self, c: Coord, dir: AdjDir) -> impl Iterator<Item=(Coord, &WireAdjacents)> {
+    fn ray(&self, c: Coord, dir: AdjDir) -> impl Iterator<Item=(Coord, &NodeEntry<T>)> {
         enum It2<A, B> { A(A), B(B) }
         impl<A: Iterator, B: Iterator<Item = A::Item>> Iterator for It2<A, B> {
             type Item = A::Item;
@@ -179,8 +238,8 @@ impl WireRangeMap {
         let [dprev, dnext] = AdjDir::prev_next(horizontal);
 
         let mut ray_it = self.ray(c, dprev);
-        let (s, adj) = match ray_it.next() {
-            Some((s, adj)) if s == c => match adj[dprev].is_some() || adj[dnext].is_some() {
+        let (s, (_, adj)) = match ray_it.next() {
+            Some((s, (_, adj))) if s == c => match adj[dprev].is_some() || adj[dnext].is_some() {
                 // Skip if the point is an endpoint of a parallel wire at `c`.
                 true => None,
                 // The parallel containing wire is not this endpoint, so we have to move back
@@ -199,14 +258,14 @@ impl WireRangeMap {
 
     pub fn neighbors(&self, coord: Coord) -> CoordNeighbors {
         CoordNeighbors {
-            adj: self.get(coord).copied().unwrap_or_default().into_iter(),
+            adj: self.get_adjacents(coord).into_iter(),
             coord
         }
     }
     /// Gets all of the wires at the coord
     /// (including those that the coord is not an endpoint of).
     pub fn wires_at_coord(&self, c: Coord) -> impl DoubleEndedIterator<Item=Wire> {
-        let direct = self.get(c).copied().unwrap_or_default();
+        let direct = self.get_adjacents(c);
         let (x_ind, y_ind) = match direct.is_empty() {
             true  => (self.parallel_containing_wire(c, true), self.parallel_containing_wire(c, false)),
             false => (None, None)
@@ -229,7 +288,7 @@ impl WireRangeMap {
 
         self.points_in_region(px..=qx, py..=qy)
             .filter(move |&(c, _)| c != q)
-            .filter_map(move |(c, a)| a.get_wire(c, dnext))
+            .filter_map(move |(c, (_, a))| a.get_wire(c, dnext))
     }
     
     /// Adds a wire to the range map.
@@ -239,15 +298,17 @@ impl WireRangeMap {
     /// 
     /// Note that this will not automatically split the wire
     /// in response to existing perpendicular wires.
-    pub fn add_wire(&mut self, w: Wire) -> bool {
+    pub fn add_wire(&mut self, w: Wire) -> bool
+        where T: Default
+    {
         let no_overlapping = self.parallel_overlapping_wires(w).next().is_none();
         if no_overlapping {
             let [p, q] = w.endpoints();
             let [dprev, dnext] = AdjDir::prev_next(w.horizontal());
 
-            let add_result0 = self.get_mut(p)[dnext].replace(w.length);
+            let add_result0 = self.upsert(p).1[dnext].replace(w.length);
             debug_assert!(add_result0.is_none(), "Expected forwards wire addition to succeed without conflict");
-            let add_result1 = self.get_mut(q)[dprev].replace(w.length);
+            let add_result1 = self.upsert(q).1[dprev].replace(w.length);
             debug_assert!(add_result1.is_none(), "Expected backwards wire addition to succeed without conflict");
         }
         no_overlapping
@@ -257,7 +318,9 @@ impl WireRangeMap {
     /// 
     /// This returns whether removing the wire was successful
     /// (this wire must exist exactly as specified in the map).
-    pub fn remove_wire(&mut self, w: Wire) -> bool {
+    pub fn remove_wire(&mut self, w: Wire) -> bool
+        where T: IsEmpty
+    {
         use std::collections::btree_map::Entry;
 
         let [(px, py), (qx, qy)] = w.endpoints();
@@ -268,7 +331,7 @@ impl WireRangeMap {
         // Check if the forward connection is correct and remove if so:
         if let Entry::Occupied(mut xmap) = self.points.entry(px)
             && let Entry::Occupied(mut e) = xmap.get_mut().entry(py)
-            && e.get_mut()[dnext].take_if(|ml| ml == &len).is_some()
+            && e.get_mut().1[dnext].take_if(|ml| ml == &len).is_some()
         {
             if e.get().is_empty() {
                 e.remove();
@@ -284,7 +347,7 @@ impl WireRangeMap {
             let Entry::Occupied(mut e) = xmap.get_mut().entry(qy) else {
                 unreachable!("Entry for end endpoint should've existed");
             };
-            e.get_mut()[dprev].take_if(|ml| ml == &len)
+            e.get_mut().1[dprev].take_if(|ml| ml == &len)
                 .expect("Endpoint wire value should've matched expected length");
 
             if e.get().is_empty() {
@@ -303,7 +366,9 @@ impl WireRangeMap {
     /// Splits wire of the specified orientation at a given coordinate.
     /// 
     /// This returns the wire that was split.
-    pub fn split_wire(&mut self, horizontal: bool, c: Coord) -> Option<Wire> {
+    pub fn split_wire(&mut self, horizontal: bool, c: Coord) -> Option<Wire>
+        where T: Default
+    {
         let w = self.parallel_containing_wire(c, horizontal)?;
         let [w0, w1] = w.endpoints();
         let [dprev, dnext] = AdjDir::prev_next(w.horizontal());
@@ -312,11 +377,11 @@ impl WireRangeMap {
         let right_len = Wire::from_endpoints(c, w1)?.length;
 
         // Update the map entries for the endpoints:
-        self.get_mut(w0)[dnext].replace(left_len);
-        self.get_mut(w1)[dprev].replace(right_len);
+        self.upsert(w0).1[dnext].replace(left_len);
+        self.upsert(w1).1[dprev].replace(right_len);
 
         // Add the new wire.
-        let cadj = self.get_mut(c);
+        let (_, cadj) = self.upsert(c);
         let add_result0 = cadj[dprev].replace(left_len);
         debug_assert!(add_result0.is_none(), "Expected backwards wire addition to succeed without conflict");
         let add_result1 = cadj[dnext].replace(right_len);
@@ -328,7 +393,7 @@ impl WireRangeMap {
     /// Gets all of the wires defined in the map.
     pub fn wires(&self) -> impl DoubleEndedIterator<Item=Wire> {
         self.points.iter().flat_map(|(&x, m)| {
-            m.iter().flat_map(move |(&y, adjs)| std::iter::chain(
+            m.iter().flat_map(move |(&y, (_, adjs))| std::iter::chain(
                 adjs.get_wire((x, y), AdjDir::XNext),
                 adjs.get_wire((x, y), AdjDir::YNext),
             ))
