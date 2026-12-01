@@ -12,56 +12,49 @@ use crate::middle_end::{ComponentKey, Coord};
 
 /// A key to attach onto the wire set graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum MeshKey {
-    /// A joint (a wire point)
-    WireJoint(Coord),
-    /// A component port.
-    Port(ComponentKey, usize),
-    /// A tunnel label, which links to the ports of all tunnels with that label.
-    Tunnel(TunnelSymbol),
-}
-impl From<Coord> for MeshKey {
-    fn from(value: Coord) -> Self {
-        Self::WireJoint(value)
-    }
-}
-impl From<(ComponentKey, usize)> for MeshKey {
-    fn from(value: (ComponentKey, usize)) -> Self {
-        let (component, index) = value;
-        Self::Port(component, index)
-    }
-}
-impl From<TunnelSymbol> for MeshKey {
-    fn from(value: TunnelSymbol) -> Self {
-        Self::Tunnel(value)
-    }
-}
-impl From<ConnKey> for MeshKey {
-    fn from(value: ConnKey) -> Self {
-        match value {
-            ConnKey::Port(c, i) => MeshKey::Port(c, i),
-            ConnKey::Tunnel(s) => MeshKey::Tunnel(s),
-        }
-    }
-}
-
-/// A key to attach onto the wire set graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ConnKey {
     /// A component port.
     Port(ComponentKey, usize),
     /// A tunnel label, which links to the ports of all tunnels with that label.
     Tunnel(TunnelSymbol),
 }
-impl TryFrom<MeshKey> for ConnKey {
-    type Error = Coord;
-
-    fn try_from(value: MeshKey) -> Result<Self, Self::Error> {
-        match value {
-            MeshKey::WireJoint(c) => Err(c),
-            MeshKey::Port(c, i) => Ok(ConnKey::Port(c, i)),
-            MeshKey::Tunnel(s) => Ok(ConnKey::Tunnel(s)),
-        }
+/// A key to attach onto the wire set graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum MeshKey {
+    /// A joint (a wire point)
+    Joint(Coord),
+    /// A connection with a non-wire (e.g., component ports or tunnels).
+    Conn(ConnKey),
+}
+impl From<Coord> for MeshKey {
+    fn from(value: Coord) -> Self {
+        Self::Joint(value)
+    }
+}
+impl From<ConnKey> for MeshKey {
+    fn from(value: ConnKey) -> Self {
+        Self::Conn(value)
+    }
+}
+impl From<(ComponentKey, usize)> for ConnKey {
+    fn from(value: (ComponentKey, usize)) -> Self {
+        let (component, index) = value;
+        Self::Port(component, index)
+    }
+}
+impl From<TunnelSymbol> for ConnKey {
+    fn from(value: TunnelSymbol) -> Self {
+        Self::Tunnel(value)
+    }
+}
+impl From<(ComponentKey, usize)> for MeshKey {
+    fn from(value: (ComponentKey, usize)) -> Self {
+        ConnKey::from(value).into()
+    }
+}
+impl From<TunnelSymbol> for MeshKey {
+    fn from(value: TunnelSymbol) -> Self {
+        ConnKey::from(value).into()
     }
 }
 
@@ -70,24 +63,21 @@ fn edge_key(p: MeshKey, q: MeshKey) -> [MeshKey; 2] {
     minmax(p, q)
 }
 struct WireSetI2 {
-    ranges: WireRangeMap,
+    ranges: WireRangeMap<Vec<ConnKey>>,
     
-    wires: HashMap<Coord, Vec<ConnKey>>,
     conns: HashMap<ConnKey, Vec<Coord>>,
     edges: HashMap<[MeshKey; 2], ValueKey>
 }
 impl WireSetI2 {
-    fn neighbors(&self, k: MeshKey) -> WSINeighbors<'_> {
-        match k.try_into() {
-            Ok(k) => WSINeighbors::Conn({
-                self.conns.get(&k)
-                    .map(|n| n.iter())
-                    .unwrap_or_default()
+    fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
+        match k {
+            MeshKey::Joint(c) => WSNeighbors::Wire(self.ranges.neighbors(c), {
+                self.ranges.get_data(c)
+                    .map_or_else(Default::default, |n| n.iter())
             }),
-            Err(c) => WSINeighbors::Wire(self.ranges.neighbors(c), {
-                self.wires.get(&c)
-                    .map(|n| n.iter())
-                    .unwrap_or_default()
+            MeshKey::Conn(k) => WSNeighbors::Conn({
+                self.conns.get(&k)
+                    .map_or_else(Default::default, |n| n.iter())
             }),
         }
     }
@@ -107,9 +97,9 @@ impl WireSetI2 {
         self.edges.get_mut(&edge_key(p, q))
     }
     fn contains_node(&self, n: MeshKey) -> bool {
-        match n.try_into() {
-            Ok(k) => self.conns.contains_key(&k),
-            Err(c) => self.ranges.contains(c),
+        match n {
+            MeshKey::Joint(c) => self.ranges.contains(c),
+            MeshKey::Conn(k) => self.conns.contains_key(&k),
         }
     }
     fn contains_edge(&self, p: MeshKey, q: MeshKey) -> bool {
@@ -126,29 +116,29 @@ impl GraphBase for WireSetI2 {
     type NodeId = MeshKey;
     type EdgeId = ValueKey;
 }
-enum WSINeighbors<'a> {
+enum WSNeighbors<'a> {
     Wire(CoordNeighbors, std::slice::Iter<'a, ConnKey>),
     Conn(std::slice::Iter<'a, Coord>),
 }
-impl Iterator for WSINeighbors<'_> {
+impl Iterator for WSNeighbors<'_> {
     type Item = MeshKey;
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            WSINeighbors::Wire(it0, it1) => 
+            WSNeighbors::Wire(it0, it1) => 
                 it0.next().map(From::from)
                     .or_else(|| it1.next().map(|&k| k.into())),
-            WSINeighbors::Conn(iter) => iter.next().map(|&k| k.into()),
+            WSNeighbors::Conn(iter) => iter.next().map(|&k| k.into()),
         }
     }
 }
-impl DoubleEndedIterator for WSINeighbors<'_> {
+impl DoubleEndedIterator for WSNeighbors<'_> {
     fn next_back(&mut self) -> Option<Self::Item> {
         match self {
-            WSINeighbors::Wire(it0, it1) => 
+            WSNeighbors::Wire(it0, it1) => 
                 it1.next_back().map(|&k| k.into())
                     .or_else(|| it0.next().map(From::from)),
-            WSINeighbors::Conn(iter) => iter.next_back().copied().map(From::from),
+            WSNeighbors::Conn(iter) => iter.next_back().copied().map(From::from),
         }
     }
 }
@@ -243,8 +233,8 @@ impl WireSet {
         let mut neighbors = self.graph.neighbors(c.into());
 
         // Exactly two neighbors, two of which are wire joints, which form a straight wire
-        if let Some(MeshKey::WireJoint(p)) = neighbors.next()
-            && let Some(MeshKey::WireJoint(q)) = neighbors.next()
+        if let Some(MeshKey::Joint(p)) = neighbors.next()
+            && let Some(MeshKey::Joint(q)) = neighbors.next()
             && neighbors.next().is_none()
             && let Some(joined) = Wire::from_endpoints(p, q)
         {
@@ -457,7 +447,7 @@ impl WireSet {
         let mut coords = Vec::from_iter(w.coord_iter());
         coords.extend({
             w.coord_iter().filter_map(|c| match self.graph.neighbors(c.into()).next()? {
-                MeshKey::WireJoint(w) => Some(w),
+                MeshKey::Joint(w) => Some(w),
                 _ => None
             })
         });
@@ -485,7 +475,7 @@ impl WireSet {
             if !traversed_keys.insert(k) {
                 let group: Vec<_> = group_set.iter()
                     .filter_map(|&mk| match mk {
-                        MeshKey::Port(k, i) => Some((k, i)),
+                        MeshKey::Conn(ConnKey::Port(k, i)) => Some((k, i)),
                         _ => None
                     })
                     .collect();
@@ -511,7 +501,7 @@ impl WireSet {
         let port = (key, index).into();
         let mut it = self.graph.neighbors(port);
         
-        let Some(MeshKey::WireJoint(c)) = it.next() else {
+        let Some(MeshKey::Joint(c)) = it.next() else {
             return false;
         };
         debug_assert!(it.next().is_none(), "Function port should only have 1 neighbor");
@@ -538,7 +528,7 @@ impl WireSet {
     #[must_use]
     pub fn remove_tunnel(&mut self, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
         let port = (key, 0).into();
-        let Some(MeshKey::WireJoint(c)) = self.graph.neighbors(port).find(|&n| n != tunnel.into()) else {
+        let Some(MeshKey::Joint(c)) = self.graph.neighbors(port).find(|&n| n != tunnel.into()) else {
             return false;
         };
         let Some(k) = self.graph_remove_edge(port, tunnel.into()) else {
@@ -551,8 +541,8 @@ impl WireSet {
             let m_ports: Option<Vec<_>> = Bfs::new(&self.graph, port)
                 .iter(&self.graph)
                 .filter_map(|mk| match mk {
-                    MeshKey::Tunnel(t) if t == tunnel => Some(None),
-                    MeshKey::Port(key, index) => Some(Some((key, index))),
+                    MeshKey::Conn(ConnKey::Tunnel(t)) if t == tunnel => Some(None),
+                    MeshKey::Conn(ConnKey::Port(key, index)) => Some(Some((key, index))),
                     _ => None
                 })
                 .collect();
@@ -615,7 +605,7 @@ impl WireSet {
     pub fn wire_values_iter(&self) -> impl Iterator<Item=(Wire, ValueKey)> {
         self.graph.all_edges()
             .filter_map(|(m1, m2, &vk)| match (m1, m2) {
-                (MeshKey::WireJoint(p), MeshKey::WireJoint(q)) => Some((Wire::from_endpoints(p, q).unwrap(), vk)),
+                (MeshKey::Joint(p), MeshKey::Joint(q)) => Some((Wire::from_endpoints(p, q).unwrap(), vk)),
                 _ => None
             })
     }
