@@ -444,18 +444,26 @@ impl<T> WireRangeMap<T> {
 
     /// Gets all of the wires defined in the map.
     pub fn wires(&self) -> impl DoubleEndedIterator<Item=Wire> {
-        self.points.iter().flat_map(|(&x, m)| {
-            m.iter().flat_map(move |(&y, (_, adjs))| std::iter::chain(
-                adjs.get_wire((x, y), AdjDir::XNext),
-                adjs.get_wire((x, y), AdjDir::YNext),
+        self.points_in_region(.., ..)
+            .flat_map(|(c, (_, adjs))| std::iter::chain(
+                adjs.get_wire(c, AdjDir::XNext),
+                adjs.get_wire(c, AdjDir::YNext),
             ))
-        })
     }
 }
-impl std::fmt::Debug for WireRangeMap {
+impl<T: std::fmt::Debug> std::fmt::Debug for WireRangeMap<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_set()
-            .entries(self.wires())
+        f.debug_struct("WireRangeMap")
+            .field("nodes", &std::fmt::from_fn(|f| {
+                f.debug_map()
+                    .entries(self.points_in_region(.., ..).map(|(c, (t, _))| (c, t)))
+                    .finish()
+            }))
+            .field("wires", &std::fmt::from_fn(|f| {
+                f.debug_set()
+                    .entries(self.wires())
+                    .finish()
+            }))
             .finish()
     }
 }
