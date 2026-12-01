@@ -62,6 +62,11 @@ fn edge_key(p: MeshKey, q: MeshKey) -> [MeshKey; 2] {
     use super::minmax;
     minmax(p, q)
 }
+fn vec_set_rm<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
+    let index = arr.iter().position(|t| t == target)?;
+    arr.swap_remove(index);
+    Some(())
+}
 struct WireSetI2 {
     ranges: WireRangeMap<Vec<ConnKey>>,
     
@@ -99,17 +104,57 @@ impl WireSetI2 {
     fn contains_node(&self, n: MeshKey) -> bool {
         match n {
             MeshKey::Joint(c) => self.ranges.contains(c),
-            MeshKey::Conn(k) => self.conns.contains_key(&k),
+            MeshKey::Conn(k) => self.conns.get(&k).is_some_and(|n| !n.is_empty()),
         }
     }
     fn contains_edge(&self, p: MeshKey, q: MeshKey) -> bool {
         self.edges.contains_key(&edge_key(p, q))
     }
-    fn add_edge(&self, p: MeshKey, q: MeshKey, v: ValueKey) -> Option<ValueKey> {
-        todo!()
+    fn add_edge(&mut self, p: Coord, q: MeshKey, v: ValueKey) -> bool {
+        use std::collections::hash_map::Entry;
+
+        let Entry::Vacant(e) = self.edges.entry(edge_key(p.into(), q)) else { return false };
+        let succ = match q {
+            MeshKey::Joint(c) if let Some(w) = Wire::from_endpoints(p, c) => {
+                self.ranges.add_wire(w)
+            },
+            MeshKey::Conn(k) if self.ranges.get_data_mut(p).is_none_or(|m| !m.contains(&k)) => {
+                self.ranges.update_node_data(p, |n| n.push(k));
+                self.conns.entry(k).or_default().push(p);
+                true
+            },
+            _ => false,
+        };
+
+        if succ {
+            e.insert(v);
+        }
+        succ
     }
-    fn remove_edge(&self, p: MeshKey, q: MeshKey) -> Option<ValueKey> {
-        todo!()
+    fn remove_edge(&mut self, p: Coord, q: MeshKey) -> Option<ValueKey> {
+        use std::collections::hash_map::Entry;
+
+        let Entry::Occupied(e) = self.edges.entry(edge_key(p.into(), q)) else { return None };
+        let succ = match q {
+            MeshKey::Joint(c) => {
+                let w = Wire::from_endpoints(p, c)?;
+                self.ranges.remove_wire(w)
+            }
+            MeshKey::Conn(k) => {
+                self.ranges.update_node_data(p, |n| vec_set_rm(n, &k))?;
+
+                let Entry::Occupied(mut e) = self.conns.entry(k) else {
+                    panic!("entry should've existed");
+                };
+                vec_set_rm(e.get_mut(), &p);
+                // Remove if node is free:
+                if e.get().is_empty() {
+                    e.remove();
+                }
+                true
+            },
+        };
+        succ.then(|| e.remove())
     }
 }
 impl GraphBase for WireSetI2 {

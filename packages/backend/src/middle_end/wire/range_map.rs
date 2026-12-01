@@ -169,7 +169,6 @@ impl DoubleEndedIterator for CoordNeighbors {
 }
 impl ExactSizeIterator for CoordNeighbors {}
 
-
 /// Map which allows one to efficiently find parallel overlapping wires.
 #[derive(Default)]
 pub struct WireRangeMap<T = ()> {
@@ -188,11 +187,41 @@ impl<T> WireRangeMap<T> {
         self.points.get_mut(&x)?.get_mut(&y)
     }
     /// Gets a mutable reference to the entry for wire joint `c`, creating it if it does not exist.
+    /// 
+    /// Note that if this method is used, a new edge (or non-empty data) must be unconditionally added
+    /// to the newly created node to prevent correctness issues.
     fn upsert(&mut self, c: Coord) -> &mut NodeEntry<T>
         where T: Default
     {
         let (x, y) = c;
         self.points.entry(x).or_default().entry(y).or_default()
+    }
+    fn update_node<R>(&mut self, c: Coord, f: impl FnOnce(&mut NodeEntry<T>) -> R) -> R
+        where T: Default + IsEmpty
+    {
+        use std::collections::btree_map::Entry;
+        let (x, y) = c;
+
+        let mut xmap = match self.points.entry(x) {
+            Entry::Vacant(e) => e.insert_entry(Default::default()),
+            Entry::Occupied(e) => e,
+        };
+        let mut e = match xmap.get_mut().entry(y) {
+            Entry::Vacant(e) => e.insert_entry(Default::default()),
+            Entry::Occupied(e) => e,
+        };
+
+        let result = f(e.get_mut());
+
+        // Cleanup extraneous entries:
+        if e.get().is_empty() {
+            e.remove();
+            if xmap.get().is_empty() {
+                xmap.remove();
+            }
+        }
+
+        result
     }
 
     pub fn get_data(&self, c: Coord) -> Option<&T> {
@@ -201,6 +230,12 @@ impl<T> WireRangeMap<T> {
     pub fn get_data_mut(&mut self, c: Coord) -> Option<&mut T> {
         Some(&mut self.get_mut(c)?.0)
     }
+    pub fn update_node_data<R>(&mut self, c: Coord, f: impl FnOnce(&mut T) -> R) -> R
+        where T: Default + IsEmpty
+    {
+        self.update_node(c, |(d, _)| f(d))
+    }
+
     /// Gets the adjacents for wire joint `c`, 
     /// returning an empty adjacents list if `c` does not exist.
     fn get_adjacents(&self, c: Coord) -> WireAdjacents {
@@ -328,48 +363,24 @@ impl<T> WireRangeMap<T> {
     /// This returns whether removing the wire was successful
     /// (this wire must exist exactly as specified in the map).
     pub fn remove_wire(&mut self, w: Wire) -> bool
-        where T: IsEmpty
+        where T: Default + IsEmpty
     {
-        use std::collections::btree_map::Entry;
-
-        let [(px, py), (qx, qy)] = w.endpoints();
+        let [p, q] = w.endpoints();
         let len = w.length;
 
         let [dprev, dnext] = AdjDir::prev_next(w.horizontal());
 
-        // Check if the forward connection is correct and remove if so:
-        if let Entry::Occupied(mut xmap) = self.points.entry(px)
-            && let Entry::Occupied(mut e) = xmap.get_mut().entry(py)
-            && e.get_mut().1[dnext].take_if(|ml| ml == &len).is_some()
-        {
-            if e.get().is_empty() {
-                e.remove();
-                if xmap.get().is_empty() {
-                    xmap.remove();
-                }
-            }
-
-            // Also remove the reverse connection:
-            let Entry::Occupied(mut xmap) = self.points.entry(qx) else {
-                unreachable!("Map for end endpoint should've existed");
-            };
-            let Entry::Occupied(mut e) = xmap.get_mut().entry(qy) else {
-                unreachable!("Entry for end endpoint should've existed");
-            };
-            e.get_mut().1[dprev].take_if(|ml| ml == &len)
-                .expect("Endpoint wire value should've matched expected length");
-
-            if e.get().is_empty() {
-                e.remove();
-                if xmap.get().is_empty() {
-                    xmap.remove();
-                }
-            }
-
-            true
-        } else {
-            false
+        fn take_if_eq<T: PartialEq>(o: &mut Option<T>, len: &T) -> bool {
+            o.take_if(|ml| ml == len).is_some()
         }
+        let removed = self.update_node(p, |(_, adj)| take_if_eq(&mut adj[dnext], &len));
+        if removed {
+            assert!(
+                self.update_node(q, |(_, adj)| take_if_eq(&mut adj[dprev], &len)),
+                "Opposite direction should have been removable"
+            );
+        }
+        removed
     }
 
     /// Splits wire of the specified orientation at a given coordinate.
