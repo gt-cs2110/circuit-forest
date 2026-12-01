@@ -59,10 +59,9 @@ impl From<TunnelSymbol> for MeshKey {
 }
 
 fn edge_key(p: MeshKey, q: MeshKey) -> [MeshKey; 2] {
-    use super::minmax;
-    minmax(p, q)
+    super::minmax(p, q)
 }
-fn vec_set_rm<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
+fn vecset_remove<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
     let index = arr.iter().position(|t| t == target)?;
     arr.swap_remove(index);
     Some(())
@@ -70,7 +69,8 @@ fn vec_set_rm<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
 
 type WSRangeMap = WireRangeMap<Vec<ConnKey>>;
 type ConnMap = HashMap<ConnKey, Vec<MeshKey>>;
-struct WireSetI2 {
+#[derive(Debug, Default)]
+struct WireGraphI2 {
     ranges: WSRangeMap,
     
     conns: ConnMap,
@@ -85,7 +85,7 @@ fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> W
             MeshKey::Conn(k) => WSNeighbors::Conn(get_iter(conns.get(&k))),
         }
 }
-impl WireSetI2 {
+impl WireGraphI2 {
     fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
         ws_neighbors(&self.ranges, &self.conns, k)
     }
@@ -113,20 +113,32 @@ impl WireSetI2 {
     fn contains_edge(&self, p: MeshKey, q: MeshKey) -> bool {
         self.edges.contains_key(&edge_key(p, q))
     }
-    fn add_edge(&mut self, p: Coord, q: MeshKey, v: ValueKey) -> bool {
+    fn add_edge(&mut self, pk: MeshKey, qk: MeshKey, v: ValueKey) -> bool {
         use std::collections::hash_map::Entry;
 
-        let Entry::Vacant(e) = self.edges.entry(edge_key(p.into(), q)) else { return false };
-        let succ = match q {
-            MeshKey::Joint(c) if let Some(w) = Wire::from_endpoints(p, c) => {
-                self.ranges.add_wire(w)
-            },
-            MeshKey::Conn(k) if self.ranges.get_data_mut(p).is_none_or(|m| !m.contains(&k)) => {
-                self.ranges.update_node_data(p, |n| n.push(k));
-                self.conns.entry(k).or_default().push(p.into());
+        if pk == qk {
+            return false;
+        }
+        let Entry::Vacant(e) = self.edges.entry(edge_key(pk, qk)) else {
+            return false;
+        };
+
+        let succ = match (pk, qk) {
+            (MeshKey::Conn(c1), MeshKey::Conn(c2)) => {
+                self.conns.entry(c1).or_default().push(c2.into());
+                self.conns.entry(c2).or_default().push(c1.into());
                 true
             },
-            _ => false,
+            (MeshKey::Joint(p), MeshKey::Joint(q)) => {
+                Wire::from_endpoints(p, q).is_some_and(|w| self.ranges.add_wire(w))
+            },
+            (MeshKey::Conn(c), MeshKey::Joint(p)) | (MeshKey::Joint(p), MeshKey::Conn(c)) => {
+                self.ranges.get_data_mut(p).is_none_or(|m| !m.contains(&c)) && {
+                    self.ranges.update_node_data(p, |n| n.push(c));
+                    self.conns.entry(c).or_default().push(p.into());
+                    true
+                }
+            },
         };
 
         if succ {
@@ -134,31 +146,53 @@ impl WireSetI2 {
         }
         succ
     }
-    fn remove_edge(&mut self, p: Coord, q: MeshKey) -> Option<ValueKey> {
-        use std::collections::hash_map::Entry;
+    fn remove_edge(&mut self, pk: MeshKey, qk: MeshKey) -> Option<ValueKey> {
+        let k = self.edges.remove(&edge_key(pk, qk))?;
+        // If removal was successful, perform removal in auxilliary data structures:
+        match (pk, qk) {
+            (MeshKey::Joint(p), MeshKey::Joint(q)) => {
+                let w = Wire::from_endpoints(p, q).expect("wire should exist");
+                assert!(self.ranges.remove_wire(w), "wire should exist");
+            },
+            (MeshKey::Joint(p), MeshKey::Conn(c)) | (MeshKey::Conn(c), MeshKey::Joint(p)) => {
+                self.ranges.update_node_data(p, |n| vecset_remove(n, &c))
+                    .expect("connection should exist");
 
-        let Entry::Occupied(e) = self.edges.entry(edge_key(p.into(), q)) else { return None };
-        let succ = match q {
-            MeshKey::Joint(c) => {
-                let w = Wire::from_endpoints(p, c)?;
-                self.ranges.remove_wire(w)
-            }
-            MeshKey::Conn(k) => {
-                self.ranges.update_node_data(p, |n| vec_set_rm(n, &k))?;
-
-                let Entry::Occupied(mut e) = self.conns.entry(k) else {
-                    panic!("entry should've existed");
+                let conns = self.conns.get_mut(&c).expect("connection should exist");
+                vecset_remove(conns, &p.into());
+            },
+            (MeshKey::Conn(c1), MeshKey::Conn(c2)) => {
+                let [Some(v1), Some(v2)] = self.conns.get_disjoint_mut([&c1, &c2]) else {
+                    panic!("connection should exist");
                 };
-                vec_set_rm(e.get_mut(), &p.into());
-                // Remove if node is free:
-                if e.get().is_empty() {
-                    e.remove();
-                }
-                true
+
+                vecset_remove(v1, &c2.into());
+                vecset_remove(v2, &c1.into());
             },
         };
-        succ.then(|| e.remove())
+        Some(k)
     }
+    fn split_at(&mut self, horizontal: bool, c: Coord) {
+        if let Some(w) = self.ranges.split_wire(horizontal, c) {
+            let [p, q] = w.endpoints();
+
+            // Update edge value:
+            let v = self.edges.remove(&edge_key(p.into(), q.into())).expect("wire pq to exist");
+            self.edges.insert(edge_key(p.into(), c.into()), v);
+            self.edges.insert(edge_key(c.into(), q.into()), v);
+        }
+    }
+    fn join_at(&mut self, c: Coord) {
+        if let Some(w) = self.ranges.join_wire(c) {
+            let [p, q] = w.endpoints();
+
+            let vl = self.edges.remove(&edge_key(p.into(), c.into())).expect("wire pc to exist");
+            let vr = self.edges.remove(&edge_key(c.into(), q.into())).expect("wire cq to exist");
+            debug_assert_eq!(vl, vr, "keys in wire should've been the same");
+            self.edges.insert(edge_key(p.into(), q.into()), vl);
+        }
+    }
+
     /// Replaces the [`ValueKey`] of all wires connecting to the Coord
     /// with the specified flood key.
     /// 
@@ -190,7 +224,7 @@ impl WireSetI2 {
         frontier
     }
 }
-impl GraphBase for WireSetI2 {
+impl GraphBase for WireGraphI2 {
     type NodeId = MeshKey;
     type EdgeId = ValueKey;
 }
