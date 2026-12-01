@@ -69,23 +69,20 @@ fn vec_set_rm<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
 }
 
 type WSRangeMap = WireRangeMap<Vec<ConnKey>>;
-type ConnMap = HashMap<ConnKey, Vec<Coord>>;
+type ConnMap = HashMap<ConnKey, Vec<MeshKey>>;
 struct WireSetI2 {
-    ranges: WireRangeMap<Vec<ConnKey>>,
+    ranges: WSRangeMap,
     
-    conns: HashMap<ConnKey, Vec<Coord>>,
+    conns: ConnMap,
     edges: HashMap<[MeshKey; 2], ValueKey>
 }
 fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> WSNeighbors<'a> {
+    fn get_iter<T>(t: Option<&Vec<T>>) -> std::slice::Iter<'_, T> {
+        t.map_or_else(Default::default, |v| v.iter())
+    }
     match k {
-            MeshKey::Joint(c) => WSNeighbors::Wire(ranges.neighbors(c), {
-                ranges.get_data(c)
-                    .map_or_else(Default::default, |n| n.iter())
-            }),
-            MeshKey::Conn(k) => WSNeighbors::Conn({
-                conns.get(&k)
-                    .map_or_else(Default::default, |n| n.iter())
-            }),
+            MeshKey::Joint(c) => WSNeighbors::Wire(ranges.neighbors(c), get_iter(ranges.get_data(c))),
+            MeshKey::Conn(k) => WSNeighbors::Conn(get_iter(conns.get(&k))),
         }
 }
 impl WireSetI2 {
@@ -126,7 +123,7 @@ impl WireSetI2 {
             },
             MeshKey::Conn(k) if self.ranges.get_data_mut(p).is_none_or(|m| !m.contains(&k)) => {
                 self.ranges.update_node_data(p, |n| n.push(k));
-                self.conns.entry(k).or_default().push(p);
+                self.conns.entry(k).or_default().push(p.into());
                 true
             },
             _ => false,
@@ -152,7 +149,7 @@ impl WireSetI2 {
                 let Entry::Occupied(mut e) = self.conns.entry(k) else {
                     panic!("entry should've existed");
                 };
-                vec_set_rm(e.get_mut(), &p);
+                vec_set_rm(e.get_mut(), &p.into());
                 // Remove if node is free:
                 if e.get().is_empty() {
                     e.remove();
@@ -199,7 +196,7 @@ impl GraphBase for WireSetI2 {
 }
 enum WSNeighbors<'a> {
     Wire(CoordNeighbors, std::slice::Iter<'a, ConnKey>),
-    Conn(std::slice::Iter<'a, Coord>),
+    Conn(std::slice::Iter<'a, MeshKey>),
 }
 impl Iterator for WSNeighbors<'_> {
     type Item = MeshKey;
@@ -209,7 +206,7 @@ impl Iterator for WSNeighbors<'_> {
             WSNeighbors::Wire(it0, it1) => 
                 it0.next().map(From::from)
                     .or_else(|| it1.next().map(|&k| k.into())),
-            WSNeighbors::Conn(iter) => iter.next().map(|&k| k.into()),
+            WSNeighbors::Conn(iter) => iter.next().copied(),
         }
     }
 }
@@ -219,7 +216,7 @@ impl DoubleEndedIterator for WSNeighbors<'_> {
             WSNeighbors::Wire(it0, it1) => 
                 it1.next_back().map(|&k| k.into())
                     .or_else(|| it0.next().map(From::from)),
-            WSNeighbors::Conn(iter) => iter.next_back().copied().map(From::from),
+            WSNeighbors::Conn(iter) => iter.next_back().copied(),
         }
     }
 }
