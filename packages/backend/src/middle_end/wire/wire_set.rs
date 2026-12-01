@@ -67,24 +67,30 @@ fn vec_set_rm<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
     arr.swap_remove(index);
     Some(())
 }
+
+type WSRangeMap = WireRangeMap<Vec<ConnKey>>;
+type ConnMap = HashMap<ConnKey, Vec<Coord>>;
 struct WireSetI2 {
     ranges: WireRangeMap<Vec<ConnKey>>,
     
     conns: HashMap<ConnKey, Vec<Coord>>,
     edges: HashMap<[MeshKey; 2], ValueKey>
 }
-impl WireSetI2 {
-    fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
-        match k {
-            MeshKey::Joint(c) => WSNeighbors::Wire(self.ranges.neighbors(c), {
-                self.ranges.get_data(c)
+fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> WSNeighbors<'a> {
+    match k {
+            MeshKey::Joint(c) => WSNeighbors::Wire(ranges.neighbors(c), {
+                ranges.get_data(c)
                     .map_or_else(Default::default, |n| n.iter())
             }),
             MeshKey::Conn(k) => WSNeighbors::Conn({
-                self.conns.get(&k)
+                conns.get(&k)
                     .map_or_else(Default::default, |n| n.iter())
             }),
         }
+}
+impl WireSetI2 {
+    fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
+        ws_neighbors(&self.ranges, &self.conns, k)
     }
     fn edges(&self, k: MeshKey) -> impl DoubleEndedIterator<Item=(MeshKey, MeshKey, ValueKey)> {
         self.neighbors(k)
@@ -155,6 +161,36 @@ impl WireSetI2 {
             },
         };
         succ.then(|| e.remove())
+    }
+    /// Replaces the [`ValueKey`] of all wires connecting to the Coord
+    /// with the specified flood key.
+    /// 
+    /// All wires with a path to the coordinate that are not of the flood key
+    /// are replaced with the flood key.
+    /// 
+    /// This returns the set of keys which were traversed.
+    fn flood_fill(&mut self, entry_points: &[Coord], flood_key: ValueKey) -> Vec<MeshKey> {
+        let mut frontier: Vec<MeshKey> = entry_points.iter()
+            .map(|&c| c.into())
+            .collect();
+        let mut consumed = 0;
+
+        while consumed < frontier.len() {
+            let k = frontier[consumed];
+            consumed += 1;
+
+            for n in ws_neighbors(&self.ranges, &self.conns, k) {
+                let key = self.edges.get_mut(&edge_key(k, n))
+                    .expect("expected neighbors to have connecting edge");
+
+                if key != &flood_key {
+                    *key = flood_key;
+                    frontier.push(n);
+                }
+            }
+        }
+
+        frontier
     }
 }
 impl GraphBase for WireSetI2 {
