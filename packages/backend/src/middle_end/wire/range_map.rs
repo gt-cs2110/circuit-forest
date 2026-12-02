@@ -306,19 +306,34 @@ impl<T> WireRangeMap<T> {
             coord
         }
     }
+    /// Gets all of the wires at the coord in the parallel direction.
+    /// 
+    /// Note that this is eager, and will produce all of the wires on invocation.
+    pub fn parallel_wires_at(&self, c: Coord, horizontal: bool) -> impl DoubleEndedIterator<Item=Wire> {
+        let direct = self.get_adjacents(c);
+        let [dprev, dnext] = AdjDir::prev_next(horizontal);
+
+        let wprev = direct.get_wire(c, dprev);
+        let wnext = direct.get_wire(c, dnext);
+        let ind = match wprev.is_none() && wnext.is_none() {
+            true => self.parallel_containing_wire(c, horizontal),
+            false => None
+        };
+
+        std::iter::chain(wprev, wnext).chain(ind)
+    }
     /// Gets all of the wires at the coord
     /// (including those that the coord is not an endpoint of).
     pub fn wires_at_coord(&self, c: Coord) -> impl DoubleEndedIterator<Item=Wire> {
-        let direct = self.get_adjacents(c);
-        let (x_ind, y_ind) = match direct.is_empty() {
-            true  => (self.parallel_containing_wire(c, true), self.parallel_containing_wire(c, false)),
-            false => (None, None)
-        };
-        
-        direct.into_iter()
-            .map(move |(d, l)| d.ray_wire(c, l).expect("wire should have existed"))
-            .chain(x_ind)
-            .chain(y_ind)
+        self.parallel_wires_at(c, true)
+            .chain(self.parallel_wires_at(c, false))
+    }
+
+    pub fn coords_intersecting_wire(&self, w: Wire) -> impl DoubleEndedIterator<Item = Coord> {
+        let [p @ (px, py), q @ (qx, qy)] = w.endpoints();
+        self.points_in_region(px..=qx, py..=qy)
+            .map(|(c, _)| c)
+            .filter(move |&c| c != p && c != q)
     }
 
     /// Gets all the wires which overlap with the specified wire, on the same axis.

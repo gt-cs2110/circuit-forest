@@ -172,6 +172,11 @@ impl WireGraphI2 {
         };
         Some(k)
     }
+    /// Tries to split the wire facing the specified horizontality
+    /// at the point of where `c` is.
+    /// 
+    /// This function will successfully split if there is a wire at `c`
+    /// which can be broken up into two parts on both sides of `c`.
     fn split_at(&mut self, horizontal: bool, c: Coord) {
         if let Some(w) = self.ranges.split_wire(horizontal, c) {
             let [p, q] = w.endpoints();
@@ -182,6 +187,9 @@ impl WireGraphI2 {
             self.edges.insert(edge_key(c.into(), q.into()), v);
         }
     }
+    /// Performs a join at the given coord,
+    /// allowing two wires at the given point to be joined
+    /// if it would make sense for the geometry of the graph.
     fn join_at(&mut self, c: Coord) {
         if let Some(w) = self.ranges.join_wire(c) {
             let [p, q] = w.endpoints();
@@ -489,6 +497,395 @@ impl WireSet {
         }
 
         self.split_at_coord(c); // If point is in middle of wire, split it
+        
+        let vk = self.find_key(c).unwrap_or_else(|| vf.gen_key());
+        self.graph.add_edge(c.into(), port, vk);
+        vf.connect_port(key, index, vk);
+
+        Some(vk)
+    }
+
+    /// Adds a tunnel to the graph, connecting its port at some coordinate to the tunnel label.
+    /// 
+    /// This function may create or join value keys,
+    /// requiring a [`ValueFinalizer`] to handle those cases.
+    /// 
+    /// If addition was not possible (e.g., if edge already exists),
+    /// this returns None. Otherwise, this returns the value key of the tunnel.
+    pub fn add_tunnel(&mut self, c: Coord, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
+        let port_key = self.add_port(c, key, 0, vf)?;
+
+        // If the tunnel already has a key that doesn't match the port's key,
+        // convert the port's mesh to the tunnel key.
+        let edge_key = match self.find_key(tunnel) {
+            Some(tunnel_key) if tunnel_key != port_key => {
+                self.flood_fill(&[c], tunnel_key);
+                vf.join(tunnel_key, &[port_key]);
+                tunnel_key
+            },
+            _ => port_key,
+        };
+
+        self.graph.add_edge((key, 0).into(), tunnel.into(), edge_key);
+        Some(edge_key)
+    }
+
+    /// Removes the wire from the graph.
+    /// 
+    /// Note that this function only removes wires that are directly connected by joints
+    /// in the circuit.
+    /// 
+    /// If this function returns None, the wire does not exist & could not be removed.
+    /// Otherwise, this function returns data needed to split a [`ValueKey`] (if applicable).
+    #[must_use]
+    pub fn remove_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
+        let [p, q] = w.endpoints();
+        
+        self.split_wire_on_joint(p, w.horizontal);
+        self.split_wire_on_joint(q, w.horizontal);
+
+        let removed: Vec<_> = self.ranges
+            .parallel_overlapping_wires(w)
+            .collect();
+        // Nothing to remove, so no need to continue:
+        if removed.is_empty() {
+            return false;
+        }
+
+        let mut deleted_keys = HashSet::new();
+        for &w in &removed {
+            let k = self.graph_remove_wire(w).expect("key should be deleted");
+            deleted_keys.insert(k);
+
+            let result = self.ranges.remove_wire(w);
+            debug_assert!(result);
+        }
+
+        // Get any points attached to the removed wire.
+        // Since we're going to join right after this, make sure to have an extra point
+        //    in case the wire gets joined.
+        let mut coords = Vec::from_iter(w.coord_iter());
+        coords.extend({
+            w.coord_iter().filter_map(|c| match self.graph.neighbors(c.into()).next()? {
+                MeshKey::Joint(w) => Some(w),
+                _ => None
+            })
+        });
+        // Join any wires with excess splits.
+        for w in removed {
+            let [l, r] = w.endpoints();
+            self.join_at_coord(l);
+            self.join_at_coord(r);
+        }
+        coords.retain(|&c| self.graph.contains_node(c.into()));
+        
+        // Split the value keys for wire meshes that have been split:
+        let mut traversed_keys = HashSet::new();
+        while let Some(c) = coords.pop() {
+            let group_set: HashSet<_> = Bfs::new(&self.graph, c.into())
+                .iter(&self.graph)
+                .collect();
+            coords.retain(|&c| !group_set.contains(&c.into()));
+
+            let k = self.find_key(c)
+                .expect("coordinate should have an assigned key");
+            
+            deleted_keys.remove(&k);
+            // Split key if duplicate:
+            if !traversed_keys.insert(k) {
+                let group: Vec<_> = group_set.iter()
+                    .filter_map(|&mk| match mk {
+                        MeshKey::Conn(ConnKey::Port(k, i)) => Some((k, i)),
+                        _ => None
+                    })
+                    .collect();
+                
+                let split_key = vf.split(k, &group);
+                self.flood_fill(&[c], split_key);
+            }
+        }
+        for k in deleted_keys {
+            vf.delete_key(k);
+        }
+
+        true
+    }
+
+    /// Removes a port from the graph.
+    /// 
+    /// If this function returns `None`, then the port doesn't exist on the graph.
+    /// If this function returns `Some(_)`, it returns a `RemoveWireResult`,
+    ///     which may include a key to delete.
+    #[must_use]
+    pub fn remove_port(&mut self, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> bool {
+        let port = (key, index).into();
+        let mut it = self.graph.neighbors(port);
+        
+        let Some(MeshKey::Joint(c)) = it.next() else {
+            return false;
+        };
+        debug_assert!(it.next().is_none(), "Function port should only have 1 neighbor");
+
+        let Some(k) = self.graph_remove_edge(port, c.into()) else {
+            return false;
+        };
+        debug_assert!(!self.graph.contains_node(port), "Function port should no longer exist");
+
+        match self.graph.contains_node(c.into()) {
+            // Disconnect means key needs to be updated.
+            true => vf.update_key(k),
+            // If coord no longer exists, key cannot exist.
+            false => vf.delete_key(k),
+        }
+
+        self.join_at_coord(c);
+        true
+    }
+
+    /// Removes a tunnel from the graph and disconnects its port from the tunnel label.
+    /// 
+    /// This returns whether the tunnel existed and was deleted.
+    #[must_use]
+    pub fn remove_tunnel(&mut self, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
+        let port = (key, 0).into();
+        let Some(MeshKey::Joint(c)) = self.graph.neighbors(port).find(|&n| n != tunnel.into()) else {
+            return false;
+        };
+        let Some(k) = self.graph_remove_edge(port, tunnel.into()) else {
+            return false;
+        };
+
+        // If other tunnels with the label still exist, the port's mesh might be disconnected from them.
+        // Check they are connected (e.g., traversal hits the tunnel) and split if not.
+        if self.graph.contains_node(tunnel.into()) {
+            let m_ports: Option<Vec<_>> = Bfs::new(&self.graph, port)
+                .iter(&self.graph)
+                .filter_map(|mk| match mk {
+                    MeshKey::Conn(ConnKey::Tunnel(t)) if t == tunnel => Some(None),
+                    MeshKey::Conn(ConnKey::Port(key, index)) => Some(Some((key, index))),
+                    _ => None
+                })
+                .collect();
+
+            if let Some(ports) = m_ports {
+                let split_key = vf.split(k, &ports);
+                self.flood_fill(&[c], split_key);
+            }
+        }
+
+        self.remove_port(key, 0, vf)
+    }
+
+    /// Replaces the [`ValueKey`] of all wires connecting to the Coord
+    /// with the specified flood key.
+    /// 
+    /// All wires with a path to the coordinate that are not of the flood key
+    /// are replaced with the flood key.
+    /// 
+    /// This returns the set of keys which were traversed.
+    fn flood_fill(&mut self, entry_points: &[Coord], flood_key: ValueKey) -> Vec<MeshKey> {
+        let mut frontier: Vec<MeshKey> = entry_points.iter()
+            .map(|&c| c.into())
+            .collect();
+        let mut consumed = 0;
+
+        while consumed < frontier.len() {
+            let k = frontier[consumed];
+            consumed += 1;
+
+            let edges_to_flood: Vec<_> = self.graph.edges(k)
+                .filter(|&(_, _, &key)| key != flood_key)
+                .map(|(n1, n2, _)| (n1, n2))
+                .collect();
+            for (n1, n2) in edges_to_flood {
+                if let Some(k) = self.graph.edge_weight_mut(n1, n2) {
+                    *k = flood_key;
+                }
+                frontier.push(n2);
+            }
+        }
+
+        frontier
+    }
+
+    /// Gets all wire segments coinciding at the specified coords.
+    /// 
+    /// This returns all wire segments, including segments that this coord
+    /// is in the middle of.
+    pub fn wires_at_coord(&self, c: Coord) -> impl Iterator<Item = Wire> {
+        self.ranges.wires_at_coord(c)
+    }
+
+    /// Gets all of the wires defined in the set.
+    pub fn wires(&self) -> impl Iterator<Item=Wire> {
+        self.ranges.wires()
+    }
+
+    /// Gets all of the wires in the set and their associated value keys.
+    pub fn wire_values_iter(&self) -> impl Iterator<Item=(Wire, ValueKey)> {
+        self.graph.all_edges()
+            .filter_map(|(m1, m2, &vk)| match (m1, m2) {
+                (MeshKey::Joint(p), MeshKey::Joint(q)) => Some((Wire::from_endpoints(p, q).unwrap(), vk)),
+                _ => None
+            })
+    }
+}
+
+/// The connection of wires in a circuit.
+#[derive(Debug, Default)]
+pub struct WireSet2 {
+    graph: WireGraphI2,
+}
+
+impl WireSet2 {
+    /// Find the [`ValueKey`] corresponding to a coordinate.
+    /// 
+    /// This is `None` if the coordinate is not connected to a wire.
+    pub fn find_key<K: Into<MeshKey>>(&self, key: K) -> Option<ValueKey> {
+        let mut edges = self.graph.edges(key.into())
+            .map(|(_, _, k)| k);
+        let next = edges.next();
+
+        debug_assert!(
+            next.is_none_or(|next| edges.all(|k| next == k)),
+            "Mesh should only have one key"
+        );
+
+        next
+    }
+
+    /// Finds the [`ValueKey`] corresponding to a given wire.
+    /// 
+    /// This is `None` if the wire is not present on the graph.
+    /// The two endpoints must be joints (i.e., the specified wire cannot be a subwire).
+    pub fn find_key_of_wire(&self, w: Wire) -> Option<ValueKey> {
+        let [p, q] = w.endpoints();
+        self.graph.edge_weight(p.into(), q.into())
+    }
+
+    /// Splits all wires at a given coord.
+    fn split_all_at(&mut self, c: Coord) {
+        self.graph.split_at(true, c);
+        self.graph.split_at(false, c);
+    }
+
+    /// Performs a join at the given coord,
+    /// allowing two wires at the given point to be joined
+    /// if it would make sense for the geometry of the graph.
+    fn join_at_coord_with(&mut self, c: Coord, merge: impl FnOnce(ValueKey, ValueKey) -> ValueKey) {
+        let mut neighbors = self.graph.neighbors(c.into());
+
+        // Exactly two neighbors, two of which are wire joints, which form a straight wire
+        if let Some(MeshKey::Joint(p)) = neighbors.next()
+            && let Some(MeshKey::Joint(q)) = neighbors.next()
+            && neighbors.next().is_none()
+            && let Some(joined) = Wire::from_endpoints(p, q)
+        {
+            let left = Wire::from_endpoints(p, c).expect("graph edge should've formed valid wire");
+            let right = Wire::from_endpoints(c, q).expect("graph edge should've formed valid wire");
+            // Update graph:
+            let lk = self.graph_remove_wire(left).expect("removable wire");
+            let rk = self.graph_remove_wire(right).expect("removable wire");
+            self.graph.add_edge(p.into(), q.into(), merge(lk, rk));
+            // Update ranges:
+            assert!(self.ranges.remove_wire(left));
+            assert!(self.ranges.remove_wire(right));
+            assert!(self.ranges.add_wire(joined));
+        }
+    }
+
+    /// Add a wire to the graph.
+    /// 
+    /// This function may create or join value keys,
+    /// requiring a [`ValueFinalizer`] to handle those cases.
+    /// 
+    /// This function may add additional wires (e.g., if a connection would result in an intersection)
+    /// or subsume wires which already exist (e.g., to extend a wire).
+    /// 
+    /// If this function returns None, the wire could not be added.
+    /// Otherwise, this function returns the value key of the new wire.
+    pub fn add_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
+        let [p, q] = w.endpoints();
+
+        let p = self.graph.ranges.parallel_wires_at(p, w.horizontal())
+            .map(|w| w.endpoints()[1])
+            .max()
+            .unwrap_or(p);
+        
+        if p >= q {
+            return None;
+        }
+
+        let q = self.graph.ranges.parallel_wires_at(q, w.horizontal())
+            .map(|w| w.endpoints()[0])
+            .max()
+            .unwrap_or(q);
+
+        let w = Wire::from_endpoints(p, q).expect("wire should exist");
+
+        // p, q now only encompasses the empty space
+        // Delete each wire in the range.
+        // FIXME: POW is reduced here, only presenting wires in region
+        let removed_wires: Vec<_> = self.graph.ranges
+            .parallel_overlapping_wires(w)
+            .collect();
+        
+        for w in removed_wires {
+            let [p, q] = w.endpoints();
+            let result = self.graph.remove_edge(p.into(), q.into());
+            assert!(result.is_some(), "Wire should've been removed");
+        }
+
+        // Get all the intersections and keys.
+        // Note that after wire removal, some of the intersection points may disappear.
+        //     In this case, we'll remove the intersections later,
+        //     but we should ensure we have all the keys.
+        let (mut intersections, keys): (Vec<_>, HashSet<_>) = 
+            self.graph.ranges.coords_intersecting_wire(w)
+                .filter_map(|c| Some((c, self.find_key(c)?)))
+                .collect();
+
+        // Update keys for all joining wires.
+        let keys = Vec::from_iter(keys);
+        let (fill_key, rest_keys) = match keys.split_first() {
+            Some((&m, rest)) => (m, rest),
+            None => (vf.gen_key(), &[][..])
+        };
+        self.flood_fill(&intersections, fill_key);
+        vf.join(fill_key, rest_keys);
+
+        // Add the wire, split it, and check if the edges need to be joined.
+        self.graph.add_edge(p.into(), q.into(), fill_key);
+        let added = self.ranges.add_wire(w);
+        debug_assert!(added);
+        for ix in intersections {
+            self.split_wire_on_joint(ix, w.horizontal);
+        }
+
+        self.join_at_coord_with(p, |_, _| fill_key);
+        self.join_at_coord_with(q, |_, _| fill_key);
+        
+        Some(fill_key)
+    }
+    
+    /// Adds a port to the graph, connecting some coordinate to the port.
+    /// 
+    /// This function may create keys, requiring a [`ValueFinalizer`] to handle those cases.
+    ///
+    /// If addition was not possible (e.g., if edge already exists or if port already exists as a node),
+    /// this returns None. Otherwise, this returns the value key of the new port.
+    pub fn add_port(&mut self, c: Coord, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
+        let port = (key, index).into();
+
+        if self.graph.contains_node(port) {
+            return None;
+        }
+
+        if self.graph.contains_edge(c.into(), port) {
+            return None;
+        }
+
+        self.split_all_at(c); // If point is in middle of wire, split it
         
         let vk = self.find_key(c).unwrap_or_else(|| vf.gen_key());
         self.graph.add_edge(c.into(), port, vk);
