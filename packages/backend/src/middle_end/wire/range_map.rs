@@ -71,7 +71,7 @@ impl<T> IsEmpty for std::collections::HashSet<T> {
     }
 }
 type NodeEntry<T = ()> = (T, WireAdjacents);
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Debug)]
 struct WireAdjacents {
     /// Length of all wires in each direction, in order [+x, +y, -x, -y]
     edges: [Option<NonZero<Axis>>; 4],
@@ -120,8 +120,12 @@ impl Iterator for WireAdjacentsIter {
     type Item = (AdjDir, NonZero<Axis>);
 
     fn next(&mut self) -> Option<Self::Item> {
-        let d = self.1.next()?;
-        Some((d, self.0[d].take()?))
+        Some(loop {
+            let d = self.1.next()?;
+            if let Some(l) = self.0[d].take() {
+                break (d, l);
+            }
+        })
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let len = self.0.len();
@@ -130,8 +134,12 @@ impl Iterator for WireAdjacentsIter {
 }
 impl DoubleEndedIterator for WireAdjacentsIter {
     fn next_back(&mut self) -> Option<Self::Item> {
-        let d = self.1.next_back()?;
-        Some((d, self.0[d].take()?))
+        Some(loop {
+            let d = self.1.next_back()?;
+            if let Some(l) = self.0[d].take() {
+                break (d, l);
+            }
+        })
     }
 }
 impl ExactSizeIterator for WireAdjacentsIter {}
@@ -456,6 +464,7 @@ impl<T> WireRangeMap<T> {
         }
     }
 
+    #[cfg(test)]
     pub fn points(&self) -> impl DoubleEndedIterator<Item=Coord> {
         self.points_in_region(.., ..)
             .map(|(c, _)| c)
@@ -488,6 +497,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for WireRangeMap<T> {
 
 /// Asserts the range map matches an expected edge set.
 #[cfg(test)]
+#[expect(unused)]
 pub(super) fn assert_range_map(actual: &WireRangeMap, edges: impl IntoIterator<Item=(Coord, Coord)>) {
     let mut actual_wires: Vec<_> = actual.wires().collect();
     actual_wires.sort();

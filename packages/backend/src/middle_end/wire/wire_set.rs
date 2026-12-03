@@ -92,14 +92,16 @@ impl WireGraphI2 {
         self.neighbors(k)
             .map(move |n| (k, n, self.edges[&edge_key(k, n)]))
     }
-    fn all_nodes(&self) -> impl Iterator<Item = MeshKey> {
-        self.ranges.points().map(Into::into)
-            .chain(self.conns.keys().copied().map(Into::into))
-    }
     fn all_edges(&self) -> impl Iterator<Item=(MeshKey, MeshKey, ValueKey)> {
         self.edges.iter()
             .map(|(&[m0, m1], &v)| (m0, m1, v))
     }
+    #[cfg(test)]
+    fn all_nodes(&self) -> impl Iterator<Item = MeshKey> {
+        self.ranges.points().map(Into::into)
+            .chain(self.conns.keys().copied().map(Into::into))
+    }
+    #[cfg(test)]
     fn edge_count(&self) -> usize {
         self.edges.len()
     }
@@ -366,11 +368,13 @@ impl WireSet {
             .min()
             .unwrap_or(q);
 
-        let w = Wire::from_endpoints(p, q).expect("wire should exist");
+        self.graph.split_at(!w.horizontal, p);
+        self.graph.split_at(!w.horizontal, q);
 
         // p, q now only encompasses the empty space
         // Delete each wire in the range.
         // FIXME: POW is reduced here, only presenting wires in region
+        let w = Wire::from_endpoints(p, q).expect("wire should exist");
         let removed_wires: Vec<_> = self.graph.ranges
             .parallel_overlapping_wires(w)
             .collect();
@@ -643,7 +647,6 @@ mod tests {
     use slotmap::SlotMap;
 
     use crate::middle_end::string_interner::StringInterner;
-    use crate::middle_end::wire::range_map::assert_range_map;
 
     use super::*;
     
@@ -961,7 +964,7 @@ mod tests {
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n10, n12, n01, n21]);
 
-        let edges @ [e0, e1] = [(n10, n12), (n01, n21)];
+        let [e0, e1] = [(n10, n12), (n01, n21)];
         assert_graph_edges(&ws, [
             (k0, vec![e0]),
             (k1, vec![e1])
@@ -990,7 +993,7 @@ mod tests {
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n10, n13, n01, n31]);
 
-        let edges @ [e0, e1] = [(n10, n13), (n01, n31)];
+        let [e0, e1] = [(n10, n13), (n01, n31)];
         assert_graph_edges(&ws, [
             (k0, vec![e0]),
             (k1, vec![e1])
