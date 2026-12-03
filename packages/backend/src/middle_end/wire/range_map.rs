@@ -456,6 +456,10 @@ impl<T> WireRangeMap<T> {
         }
     }
 
+    pub fn points(&self) -> impl DoubleEndedIterator<Item=Coord> {
+        self.points_in_region(.., ..)
+            .map(|(c, _)| c)
+    }
     /// Gets all of the wires defined in the map.
     pub fn wires(&self) -> impl DoubleEndedIterator<Item=Wire> {
         self.points_in_region(.., ..)

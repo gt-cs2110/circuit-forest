@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use petgraph::prelude::UnGraphMap;
 use petgraph::visit::{Bfs, GraphBase, IntoNeighbors, Visitable, Walker};
 
 use crate::engine::ValueKey;
@@ -93,16 +92,20 @@ impl WireGraphI2 {
         self.neighbors(k)
             .map(move |n| (k, n, self.edges[&edge_key(k, n)]))
     }
+    fn all_nodes(&self) -> impl Iterator<Item = MeshKey> {
+        self.ranges.points().map(Into::into)
+            .chain(self.conns.keys().copied().map(Into::into))
+    }
     fn all_edges(&self) -> impl Iterator<Item=(MeshKey, MeshKey, ValueKey)> {
         self.edges.iter()
             .map(|(&[m0, m1], &v)| (m0, m1, v))
     }
-
+    fn edge_count(&self) -> usize {
+        self.edges.len()
+    }
+    
     fn edge_weight(&self, p: MeshKey, q: MeshKey) -> Option<ValueKey> {
         self.edges.get(&edge_key(p, q)).copied()
-    }
-    fn edge_weight_mut(&mut self, p: MeshKey, q: MeshKey) -> Option<&mut ValueKey> {
-        self.edges.get_mut(&edge_key(p, q))
     }
     fn contains_node(&self, n: MeshKey) -> bool {
         match n {
@@ -281,14 +284,6 @@ impl DoubleEndedIterator for WSNeighbors<'_> {
     }
 }
 
-type WireGraph = UnGraphMap<MeshKey, ValueKey>;
-/// The connection of wires in a circuit.
-#[derive(Debug, Default)]
-pub struct WireSet {
-    graph: WireGraph,
-    ranges: WireRangeMap,
-}
-
 /// Handles various operations with [`Valuekey`]s
 /// that need to be handled outside of the wire set.
 pub trait ValueFinalizer {
@@ -306,456 +301,13 @@ pub trait ValueFinalizer {
     fn connect_port(&mut self, gate: ComponentKey, index: usize, key: ValueKey);
 }
 
-impl WireSet {
-    /// Find the [`ValueKey`] corresponding to a coordinate.
-    /// 
-    /// This is `None` if the coordinate is not connected to a wire.
-    pub fn find_key<K: Into<MeshKey>>(&self, key: K) -> Option<ValueKey> {
-        let mut edges = self.graph.edges(key.into())
-            .map(|(_, _, &k)| k);
-        let next = edges.next();
-
-        debug_assert!(
-            next.is_none_or(|next| edges.all(|k| next == k)),
-            "Mesh should only have one key"
-        );
-
-        next
-    }
-
-    /// Finds the [`ValueKey`] corresponding to a given wire.
-    /// 
-    /// This is `None` if the wire is not present on the graph.
-    /// The two endpoints must be joints (i.e., the specified wire cannot be a subwire).
-    pub fn find_key_of_wire(&self, w: Wire) -> Option<ValueKey> {
-        let [p, q] = w.endpoints();
-        self.graph.edge_weight(p.into(), q.into()).copied()
-    }
-
-    /// Tries to split the wire facing the specified horizontality
-    /// at the point of where `c` is.
-    /// 
-    /// This function will successfully split if there is a wire at `c`
-    /// which can be broken up into two parts on both sides of `c`.
-    fn split_wire_on_joint(&mut self, c: Coord, horizontal: bool) {
-        if let Some(joined) = self.ranges.split_wire(horizontal, c) {
-            let [p, q] = joined.endpoints();
-            // Split wires in graph:
-            let Some(k) = self.graph_remove_wire(joined) else {
-                unreachable!("Expected wire to split to exist");
-            };
-            self.graph.add_edge(p.into(), c.into(), k);
-            self.graph.add_edge(c.into(), q.into(), k);
-        }
-    }
-
-    /// Splits all wires at a given coord.
-    fn split_at_coord(&mut self, c: Coord) {
-        self.split_wire_on_joint(c, true);
-        self.split_wire_on_joint(c, false);
-    }
-
-    /// Performs a join at the given coord,
-    /// allowing two wires at the given point to be joined
-    /// if it would make sense for the geometry of the graph.
-    fn join_at_coord(&mut self, c: Coord) {
-        self.join_at_coord_with(c, |lk, rk| {
-            assert_eq!(lk, rk, "Joined wires should have same keys");
-            lk
-        });
-    }
-    /// Performs a join at the given coord,
-    /// allowing two wires at the given point to be joined
-    /// if it would make sense for the geometry of the graph.
-    fn join_at_coord_with(&mut self, c: Coord, merge: impl FnOnce(ValueKey, ValueKey) -> ValueKey) {
-        let mut neighbors = self.graph.neighbors(c.into());
-
-        // Exactly two neighbors, two of which are wire joints, which form a straight wire
-        if let Some(MeshKey::Joint(p)) = neighbors.next()
-            && let Some(MeshKey::Joint(q)) = neighbors.next()
-            && neighbors.next().is_none()
-            && let Some(joined) = Wire::from_endpoints(p, q)
-        {
-            let left = Wire::from_endpoints(p, c).expect("graph edge should've formed valid wire");
-            let right = Wire::from_endpoints(c, q).expect("graph edge should've formed valid wire");
-            // Update graph:
-            let lk = self.graph_remove_wire(left).expect("removable wire");
-            let rk = self.graph_remove_wire(right).expect("removable wire");
-            self.graph.add_edge(p.into(), q.into(), merge(lk, rk));
-            // Update ranges:
-            assert!(self.ranges.remove_wire(left));
-            assert!(self.ranges.remove_wire(right));
-            assert!(self.ranges.add_wire(joined));
-        }
-    }
-
-    /// Removes an edge from the graph and removes any singleton nodes.
-    fn graph_remove_edge(&mut self, l: MeshKey, r: MeshKey) -> Option<ValueKey> {
-        /// Removes node if it is not connected to any wire.
-        fn remove_if_singleton(graph: &mut WireGraph, n: MeshKey) {
-            if graph.neighbors(n).next().is_none() {
-                graph.remove_node(n);
-            }
-        }
-
-        let result = self.graph.remove_edge(l, r);
-        remove_if_singleton(&mut self.graph, l);
-        remove_if_singleton(&mut self.graph, r);
-
-        result
-    }
-
-    /// Removes wire from graph, returning the value key if the wire was successfully removed.
-    fn graph_remove_wire(&mut self, w: Wire) -> Option<ValueKey> {
-        let [p, q] = w.endpoints();
-        self.graph_remove_edge(p.into(), q.into())
-    }
-
-    /// Add a wire to the graph.
-    /// 
-    /// This function may create or join value keys,
-    /// requiring a [`ValueFinalizer`] to handle those cases.
-    /// 
-    /// This function may add additional wires (e.g., if a connection would result in an intersection)
-    /// or subsume wires which already exist (e.g., to extend a wire).
-    /// 
-    /// If this function returns None, the wire could not be added.
-    /// Otherwise, this function returns the value key of the new wire.
-    pub fn add_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
-        let [p, q] = w.endpoints();
-
-        let removed_wires: Vec<_> = self.ranges
-            .parallel_overlapping_wires(w)
-            .collect();
-
-        // Check there's actually something to add.
-        // If the overlap range envelops the wire's range and all wires connect,
-        //    then there's nothing to add.
-        let range = match *removed_wires {
-            [] => None,
-            [w] => Some(w.endpoints()),
-            [wl, .., wr] => Some([wl.endpoints()[0], wr.endpoints()[1]])
-        };
-        // Overlap range envelops wire's range & all wires connect
-        if
-            let Some([l, r]) = range
-            && l <= p && q <= r
-            && removed_wires.array_windows().all(|[lw, rw]| lw.endpoints()[1] == rw.endpoints()[0])
-        {
-            return None;
-        }
-
-        let [p, q] = range.map_or([p, q], |[l, r]| [l.min(p), r.max(q)]);
-        let w = Wire::from_endpoints(p, q)
-            .unwrap_or_else(|| unreachable!("new wire should've existed"));
-
-        // If endpoint intersects a perpendicular wire, make a joint:
-        self.split_wire_on_joint(p, !w.horizontal);
-        self.split_wire_on_joint(q, !w.horizontal);
-
-        // Get all the intersections and keys.
-        // Note that after wire removal, some of the intersection points may disappear.
-        //     In this case, we'll remove the intersections later,
-        //     but we should ensure we have all the keys.
-        let (mut intersections, keys): (Vec<_>, HashSet<_>) = w.coord_iter()
-            .filter_map(|c| Some((c, self.find_key(c)?)))
-            .collect();
-
-        // Delete each wire in the range.
-        for &w in &removed_wires {
-            let removed = self.graph_remove_wire(w);
-            debug_assert!(
-                removed.is_some_and(|k| keys.contains(&k)),
-                "Removal of edge should have value key which is already accounted for"
-            );
-
-            let removed = self.ranges.remove_wire(w);
-            debug_assert!(removed);
-        }
-        intersections.retain(|&c| self.graph.contains_node(c.into()));
-
-        // Update keys for all joining wires.
-        let keys = Vec::from_iter(keys);
-        let (fill_key, rest_keys) = match keys.split_first() {
-            Some((&m, rest)) => (m, rest),
-            None => (vf.gen_key(), &[][..])
-        };
-        self.flood_fill(&intersections, fill_key);
-        vf.join(fill_key, rest_keys);
-
-        // Add the wire, split it, and check if the edges need to be joined.
-        self.graph.add_edge(p.into(), q.into(), fill_key);
-        let added = self.ranges.add_wire(w);
-        debug_assert!(added);
-        for ix in intersections {
-            self.split_wire_on_joint(ix, w.horizontal);
-        }
-
-        self.join_at_coord_with(p, |_, _| fill_key);
-        self.join_at_coord_with(q, |_, _| fill_key);
-        
-        Some(fill_key)
-    }
-    
-    /// Adds a port to the graph, connecting some coordinate to the port.
-    /// 
-    /// This function may create keys, requiring a [`ValueFinalizer`] to handle those cases.
-    ///
-    /// If addition was not possible (e.g., if edge already exists or if port already exists as a node),
-    /// this returns None. Otherwise, this returns the value key of the new port.
-    pub fn add_port(&mut self, c: Coord, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
-        let port = (key, index).into();
-
-        if self.graph.contains_node(port) {
-            return None;
-        }
-
-        if self.graph.contains_edge(c.into(), port) {
-            return None;
-        }
-
-        self.split_at_coord(c); // If point is in middle of wire, split it
-        
-        let vk = self.find_key(c).unwrap_or_else(|| vf.gen_key());
-        self.graph.add_edge(c.into(), port, vk);
-        vf.connect_port(key, index, vk);
-
-        Some(vk)
-    }
-
-    /// Adds a tunnel to the graph, connecting its port at some coordinate to the tunnel label.
-    /// 
-    /// This function may create or join value keys,
-    /// requiring a [`ValueFinalizer`] to handle those cases.
-    /// 
-    /// If addition was not possible (e.g., if edge already exists),
-    /// this returns None. Otherwise, this returns the value key of the tunnel.
-    pub fn add_tunnel(&mut self, c: Coord, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
-        let port_key = self.add_port(c, key, 0, vf)?;
-
-        // If the tunnel already has a key that doesn't match the port's key,
-        // convert the port's mesh to the tunnel key.
-        let edge_key = match self.find_key(tunnel) {
-            Some(tunnel_key) if tunnel_key != port_key => {
-                self.flood_fill(&[c], tunnel_key);
-                vf.join(tunnel_key, &[port_key]);
-                tunnel_key
-            },
-            _ => port_key,
-        };
-
-        self.graph.add_edge((key, 0).into(), tunnel.into(), edge_key);
-        Some(edge_key)
-    }
-
-    /// Removes the wire from the graph.
-    /// 
-    /// Note that this function only removes wires that are directly connected by joints
-    /// in the circuit.
-    /// 
-    /// If this function returns None, the wire does not exist & could not be removed.
-    /// Otherwise, this function returns data needed to split a [`ValueKey`] (if applicable).
-    #[must_use]
-    pub fn remove_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
-        let [p, q] = w.endpoints();
-        
-        self.split_wire_on_joint(p, w.horizontal);
-        self.split_wire_on_joint(q, w.horizontal);
-
-        let removed: Vec<_> = self.ranges
-            .parallel_overlapping_wires(w)
-            .collect();
-        // Nothing to remove, so no need to continue:
-        if removed.is_empty() {
-            return false;
-        }
-
-        let mut deleted_keys = HashSet::new();
-        for &w in &removed {
-            let k = self.graph_remove_wire(w).expect("key should be deleted");
-            deleted_keys.insert(k);
-
-            let result = self.ranges.remove_wire(w);
-            debug_assert!(result);
-        }
-
-        // Get any points attached to the removed wire.
-        // Since we're going to join right after this, make sure to have an extra point
-        //    in case the wire gets joined.
-        let mut coords = Vec::from_iter(w.coord_iter());
-        coords.extend({
-            w.coord_iter().filter_map(|c| match self.graph.neighbors(c.into()).next()? {
-                MeshKey::Joint(w) => Some(w),
-                _ => None
-            })
-        });
-        // Join any wires with excess splits.
-        for w in removed {
-            let [l, r] = w.endpoints();
-            self.join_at_coord(l);
-            self.join_at_coord(r);
-        }
-        coords.retain(|&c| self.graph.contains_node(c.into()));
-        
-        // Split the value keys for wire meshes that have been split:
-        let mut traversed_keys = HashSet::new();
-        while let Some(c) = coords.pop() {
-            let group_set: HashSet<_> = Bfs::new(&self.graph, c.into())
-                .iter(&self.graph)
-                .collect();
-            coords.retain(|&c| !group_set.contains(&c.into()));
-
-            let k = self.find_key(c)
-                .expect("coordinate should have an assigned key");
-            
-            deleted_keys.remove(&k);
-            // Split key if duplicate:
-            if !traversed_keys.insert(k) {
-                let group: Vec<_> = group_set.iter()
-                    .filter_map(|&mk| match mk {
-                        MeshKey::Conn(ConnKey::Port(k, i)) => Some((k, i)),
-                        _ => None
-                    })
-                    .collect();
-                
-                let split_key = vf.split(k, &group);
-                self.flood_fill(&[c], split_key);
-            }
-        }
-        for k in deleted_keys {
-            vf.delete_key(k);
-        }
-
-        true
-    }
-
-    /// Removes a port from the graph.
-    /// 
-    /// If this function returns `None`, then the port doesn't exist on the graph.
-    /// If this function returns `Some(_)`, it returns a `RemoveWireResult`,
-    ///     which may include a key to delete.
-    #[must_use]
-    pub fn remove_port(&mut self, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> bool {
-        let port = (key, index).into();
-        let mut it = self.graph.neighbors(port);
-        
-        let Some(MeshKey::Joint(c)) = it.next() else {
-            return false;
-        };
-        debug_assert!(it.next().is_none(), "Function port should only have 1 neighbor");
-
-        let Some(k) = self.graph_remove_edge(port, c.into()) else {
-            return false;
-        };
-        debug_assert!(!self.graph.contains_node(port), "Function port should no longer exist");
-
-        match self.graph.contains_node(c.into()) {
-            // Disconnect means key needs to be updated.
-            true => vf.update_key(k),
-            // If coord no longer exists, key cannot exist.
-            false => vf.delete_key(k),
-        }
-
-        self.join_at_coord(c);
-        true
-    }
-
-    /// Removes a tunnel from the graph and disconnects its port from the tunnel label.
-    /// 
-    /// This returns whether the tunnel existed and was deleted.
-    #[must_use]
-    pub fn remove_tunnel(&mut self, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
-        let port = (key, 0).into();
-        let Some(MeshKey::Joint(c)) = self.graph.neighbors(port).find(|&n| n != tunnel.into()) else {
-            return false;
-        };
-        let Some(k) = self.graph_remove_edge(port, tunnel.into()) else {
-            return false;
-        };
-
-        // If other tunnels with the label still exist, the port's mesh might be disconnected from them.
-        // Check they are connected (e.g., traversal hits the tunnel) and split if not.
-        if self.graph.contains_node(tunnel.into()) {
-            let m_ports: Option<Vec<_>> = Bfs::new(&self.graph, port)
-                .iter(&self.graph)
-                .filter_map(|mk| match mk {
-                    MeshKey::Conn(ConnKey::Tunnel(t)) if t == tunnel => Some(None),
-                    MeshKey::Conn(ConnKey::Port(key, index)) => Some(Some((key, index))),
-                    _ => None
-                })
-                .collect();
-
-            if let Some(ports) = m_ports {
-                let split_key = vf.split(k, &ports);
-                self.flood_fill(&[c], split_key);
-            }
-        }
-
-        self.remove_port(key, 0, vf)
-    }
-
-    /// Replaces the [`ValueKey`] of all wires connecting to the Coord
-    /// with the specified flood key.
-    /// 
-    /// All wires with a path to the coordinate that are not of the flood key
-    /// are replaced with the flood key.
-    /// 
-    /// This returns the set of keys which were traversed.
-    fn flood_fill(&mut self, entry_points: &[Coord], flood_key: ValueKey) -> Vec<MeshKey> {
-        let mut frontier: Vec<MeshKey> = entry_points.iter()
-            .map(|&c| c.into())
-            .collect();
-        let mut consumed = 0;
-
-        while consumed < frontier.len() {
-            let k = frontier[consumed];
-            consumed += 1;
-
-            let edges_to_flood: Vec<_> = self.graph.edges(k)
-                .filter(|&(_, _, &key)| key != flood_key)
-                .map(|(n1, n2, _)| (n1, n2))
-                .collect();
-            for (n1, n2) in edges_to_flood {
-                if let Some(k) = self.graph.edge_weight_mut(n1, n2) {
-                    *k = flood_key;
-                }
-                frontier.push(n2);
-            }
-        }
-
-        frontier
-    }
-
-    /// Gets all wire segments coinciding at the specified coords.
-    /// 
-    /// This returns all wire segments, including segments that this coord
-    /// is in the middle of.
-    pub fn wires_at_coord(&self, c: Coord) -> impl Iterator<Item = Wire> {
-        self.ranges.wires_at_coord(c)
-    }
-
-    /// Gets all of the wires defined in the set.
-    pub fn wires(&self) -> impl Iterator<Item=Wire> {
-        self.ranges.wires()
-    }
-
-    /// Gets all of the wires in the set and their associated value keys.
-    pub fn wire_values_iter(&self) -> impl Iterator<Item=(Wire, ValueKey)> {
-        self.graph.all_edges()
-            .filter_map(|(m1, m2, &vk)| match (m1, m2) {
-                (MeshKey::Joint(p), MeshKey::Joint(q)) => Some((Wire::from_endpoints(p, q).unwrap(), vk)),
-                _ => None
-            })
-    }
-}
-
 /// The connection of wires in a circuit.
 #[derive(Debug, Default)]
-pub struct WireSet2 {
+pub struct WireSet {
     graph: WireGraphI2,
 }
 
-impl WireSet2 {
+impl WireSet {
     /// Find the [`ValueKey`] corresponding to a coordinate.
     /// 
     /// This is `None` if the coordinate is not connected to a wire.
@@ -1131,20 +683,20 @@ mod tests {
     }
 
     /// Asserts nodes of the graph are exactly the specified node list.
-    fn assert_graph_nodes<const N: usize>(graph: &WireGraph, nodes: [Coord; N]) {
-        let actual: BTreeSet<_> = graph.nodes().collect();
+    fn assert_graph_nodes<const N: usize>(set: &WireSet, nodes: [Coord; N]) {
+        let actual: BTreeSet<_> = set.graph.all_nodes().collect();
         let expected: BTreeSet<_> = nodes.into_iter().map(Into::into).collect();
         assert_eq!(actual, expected, "nodes in graph should match");
     }
-    fn assert_graph_edges<const N: usize, K>(graph: &WireGraph, all_edges: [(ValueKey, Vec<(K, K)>); N])
+    fn assert_graph_edges<const N: usize, K>(set: &WireSet, all_edges: [(ValueKey, Vec<(K, K)>); N])
         where K: Into<MeshKey> + Copy
     {
         use crate::middle_end::wire::minmax;
         
         let expected_edgemap = HashMap::from(all_edges);
         
-        let mut edgelist: Vec<_> = graph.all_edges().collect();
-        edgelist.sort_by_key(|&(_, _, &vk)| vk);
+        let mut edgelist: Vec<_> = set.graph.all_edges().collect();
+        edgelist.sort_by_key(|&(_, _, vk)| vk);
         // Check each chunk contains the same keys:
         for chunk in edgelist.chunk_by(|(_, _, vk0), (_, _, vk1)| vk0 == vk1) {
             let key = chunk[0].2;
@@ -1152,7 +704,7 @@ mod tests {
             let mut actual_edges: Vec<_> = chunk.iter()
                 .map(|&(a, b, _)| minmax(a, b))
                 .collect();
-            let mut expected_edges: Vec<_> = expected_edgemap[key]
+            let mut expected_edges: Vec<_> = expected_edgemap[&key]
                 .iter()
                 .map(|&(l, r)| minmax(l.into(), r.into()))
                 .collect();
@@ -1162,7 +714,7 @@ mod tests {
             assert_eq!(actual_edges, expected_edges, "edges for key {key:?} should match")
         }
     }
-    fn assert_graph_edges_unkeyed<const N: usize, K>(graph: &WireGraph, all_edges: [Vec<(K, K)>; N])
+    fn assert_graph_edges_unkeyed<const N: usize, K>(set: &WireSet, all_edges: [Vec<(K, K)>; N])
         where K: Into<MeshKey> + Copy
     {
         use crate::middle_end::wire::minmax;
@@ -1178,8 +730,8 @@ mod tests {
             })
             .collect();
         
-        let mut edgelist: Vec<_> = graph.all_edges().collect();
-        edgelist.sort_by_key(|&(_, _, &vk)| vk);
+        let mut edgelist: Vec<_> = set.graph.all_edges().collect();
+        edgelist.sort_by_key(|&(_, _, vk)| vk);
         let actual_edgemap: HashSet<_> = edgelist.chunk_by(|(_, _, vk0), (_, _, vk1)| vk0 == vk1)
             .map(|edgeset| {
                 let mut set: Vec<_> = edgeset.iter()
@@ -1214,11 +766,10 @@ mod tests {
         assert_eq!(ws.add_wire(w(n01, n02), &mut keygen), Some(key));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, nodes);
+        assert_graph_nodes(&ws, nodes);
 
         let edges = [(n00, n01), (n01, n11), (n11, n12), (n01, n02)];
-        assert_graph_edges(&ws.graph, [(key, edges.to_vec())]);
-        assert_range_map(&ws.ranges, edges);
+        assert_graph_edges(&ws, [(key, edges.to_vec())]);
     }
 
     #[test]
@@ -1250,25 +801,24 @@ mod tests {
         assert_eq!(ws.add_wire(w(n11, n12), &mut keygen), Some(k1));
         
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, nodes);
+        assert_graph_nodes(&ws, nodes);
 
         let edges = [
             (n00, n01), (n01, n02),
             (n10, n11), (n11, n12)
         ];
-        assert_graph_edges(&ws.graph, [
+        assert_graph_edges(&ws, [
             (k0, edges[0..2].to_vec()),
             (k1, edges[2..4].to_vec()),
         ]);
-        assert_range_map(&ws.ranges, edges);
 
         // Join ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         let join_key = ws.add_wire(w(n01, n11), &mut keygen)
             .expect("Expected wire addition to succeed");
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, nodes);
-        assert_graph_edges(&ws.graph, [(
+        assert_graph_nodes(&ws, nodes);
+        assert_graph_edges(&ws, [(
                 join_key, vec![
                 (n00, n01), (n01, n02),
                 (n10, n11), (n11, n12),
@@ -1276,11 +826,6 @@ mod tests {
             ]
         )]);
         assert_eq!(ws.graph.edge_count(), 5);
-        assert_range_map(&ws.ranges, [
-            (n00, n01), (n01, n02),
-            (n10, n11), (n11, n12),
-            (n01, n11)
-        ]);
     }
 
     #[test]
@@ -1303,12 +848,11 @@ mod tests {
         assert_eq!(ws.add_wire(w(n00, n01), &mut keygen), Some(key));
         
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n03]);
+        assert_graph_nodes(&ws, [n00, n03]);
         
-        assert_graph_edges(&ws.graph, [
+        assert_graph_edges(&ws, [
             (key, vec![(n00, n03)]),
         ]);
-        assert_range_map(&ws.ranges, [(n00, n03)]);
 
         // Add nodes (2) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         assert_eq!(ws.add_wire(w(n13, n03), &mut keygen), Some(key));
@@ -1316,11 +860,10 @@ mod tests {
         assert_eq!(ws.add_wire(w(n04, n05), &mut keygen), Some(key));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n03, n13, n05]);
+        assert_graph_nodes(&ws, [n00, n03, n13, n05]);
         
         let edges = [(n00, n03), (n03, n13), (n03, n05)];
-        assert_graph_edges(&ws.graph, [(key, edges.to_vec())]);
-        assert_range_map(&ws.ranges, edges);
+        assert_graph_edges(&ws, [(key, edges.to_vec())]);
     }
 
     #[test]
@@ -1340,12 +883,11 @@ mod tests {
         assert!(ws.add_wire(w(n00, n02), &mut keygen).is_none());
         
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n03]);
+        assert_graph_nodes(&ws, [n00, n03]);
 
-        assert_graph_edges(&ws.graph, [
+        assert_graph_edges(&ws, [
             (key, vec![(n00, n03)]),
         ]);
-        assert_range_map(&ws.ranges, [(n00, n03)]);
     }
 
     #[test]
@@ -1365,11 +907,10 @@ mod tests {
         assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(key));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n01, n02, n11]);
+        assert_graph_nodes(&ws, [n00, n01, n02, n11]);
 
         let edges = [(n00, n01), (n01, n02), (n01, n11)];
-        assert_graph_edges(&ws.graph, [(key, edges.to_vec())]);
-        assert_range_map(&ws.ranges, edges);
+        assert_graph_edges(&ws, [(key, edges.to_vec())]);
     }
 
     #[test]
@@ -1390,11 +931,10 @@ mod tests {
         assert_eq!(ws.add_wire(w(n00, n02), &mut keygen), Some(key));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n01, n02, n11]);
+        assert_graph_nodes(&ws, [n00, n01, n02, n11]);
 
         let edges = [(n00, n01), (n01, n02), (n01, n11)];
-        assert_graph_edges(&ws.graph, [(key, edges.to_vec())]);
-        assert_range_map(&ws.ranges, edges);
+        assert_graph_edges(&ws, [(key, edges.to_vec())]);
     }
     
     #[test]
@@ -1419,14 +959,13 @@ mod tests {
         assert!(ws.add_wire(w(n11, n21), &mut keygen).is_none());
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n10, n12, n01, n21]);
+        assert_graph_nodes(&ws, [n10, n12, n01, n21]);
 
         let edges @ [e0, e1] = [(n10, n12), (n01, n21)];
-        assert_graph_edges(&ws.graph, [
+        assert_graph_edges(&ws, [
             (k0, vec![e0]),
             (k1, vec![e1])
         ]);
-        assert_range_map(&ws.ranges, edges);
     }
     
     #[test]
@@ -1449,14 +988,13 @@ mod tests {
         assert_eq!(ws.add_wire(w(n11, n13), &mut keygen), Some(k0));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n10, n13, n01, n31]);
+        assert_graph_nodes(&ws, [n10, n13, n01, n31]);
 
         let edges @ [e0, e1] = [(n10, n13), (n01, n31)];
-        assert_graph_edges(&ws.graph, [
+        assert_graph_edges(&ws, [
             (k0, vec![e0]),
             (k1, vec![e1])
         ]);
-        assert_range_map(&ws.ranges, edges);
     }
 
     #[test]
@@ -1480,9 +1018,8 @@ mod tests {
         assert!(ws.remove_wire(w(n00, n01), &mut keygen));
 
         // Check correct construction
-        assert_graph_nodes(&ws.graph, []);
-        assert_graph_edges::<_, MeshKey>(&ws.graph, []);
-        assert_range_map(&ws.ranges, []);
+        assert_graph_nodes(&ws, []);
+        assert_graph_edges::<_, MeshKey>(&ws, []);
         assert!(keygen.is_empty());
     }
 
@@ -1497,9 +1034,8 @@ mod tests {
             .expect("Expected first wire add to be successful and require no joins");
         
         assert!(ws.remove_wire(w(n0, n2), &mut keygen));
-        assert_graph_nodes(&ws.graph, []);
-        assert_graph_edges_unkeyed::<_, MeshKey>(&ws.graph, []);
-        assert_range_map(&ws.ranges, []);
+        assert_graph_nodes(&ws, []);
+        assert_graph_edges_unkeyed::<_, MeshKey>(&ws, []);
         assert!(keygen.is_empty());
     }
 
@@ -1517,9 +1053,8 @@ mod tests {
             .expect("Expected first wire add to be successful and require no joins");
         
         assert!(ws.remove_wire(w(n0, n5), &mut keygen));
-        assert_graph_nodes(&ws.graph, []);
-        assert_graph_edges_unkeyed::<_, MeshKey>(&ws.graph, []);
-        assert_range_map(&ws.ranges, []);
+        assert_graph_nodes(&ws, []);
+        assert_graph_edges_unkeyed::<_, MeshKey>(&ws, []);
         assert!(keygen.is_empty());
     }
 
@@ -1557,14 +1092,10 @@ mod tests {
         assert!(ws.remove_wire(w(n01, n11), &mut keygen));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, nodes);
-        assert_graph_edges_unkeyed(&ws.graph, [
+        assert_graph_nodes(&ws, nodes);
+        assert_graph_edges_unkeyed(&ws, [
             vec![(n00, n01), (n01, n02)],
             vec![(n10, n11), (n11, n12)],
-        ]);
-        assert_range_map(&ws.ranges, [
-            (n00, n01), (n01, n02),
-            (n10, n11), (n11, n12),
         ]);
         assert_eq!(keygen.len(), 2);
     }
@@ -1588,11 +1119,10 @@ mod tests {
         assert!(ws.remove_wire(w(n01, n11), &mut keygen));
 
         // Check wire set constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n02]);
-        assert_graph_edges(&ws.graph, [
+        assert_graph_nodes(&ws, [n00, n02]);
+        assert_graph_edges(&ws, [
             (key, vec![(n00, n02)])
         ]);
-        assert_range_map(&ws.ranges, [(n00, n02)]);
         assert_eq!(keygen.len(), 1);
     }
 
@@ -1611,12 +1141,11 @@ mod tests {
         assert!(ws.remove_wire(w(n01, n02), &mut keygen));
 
         // Check wire set constructed correctly
-        assert_graph_nodes(&ws.graph, nodes);
+        assert_graph_nodes(&ws, nodes);
 
-        assert_graph_edges_unkeyed(&ws.graph, [
+        assert_graph_edges_unkeyed(&ws, [
             vec![(n00, n01)], vec![(n02, n03)]
         ]);
-        assert_range_map(&ws.ranges, [(n00, n01), (n02, n03)]);
         assert_eq!(keygen.len(), 2);
     }
 
@@ -1664,11 +1193,10 @@ mod tests {
         assert!(ws.remove_wire(w(n01, n04), &mut keygen));
 
         // Check wire set constructed correctly
-        assert_graph_nodes(&ws.graph, [n00, n01, n04, n05]);
+        assert_graph_nodes(&ws, [n00, n01, n04, n05]);
 
         let edges = [(n00, n01), (n04, n05)];
-        assert_graph_edges(&ws.graph, [(k1, edges[..1].to_vec()), (k2, edges[1..].to_vec())]);
-        assert_range_map(&ws.ranges, edges);
+        assert_graph_edges(&ws, [(k1, edges[..1].to_vec()), (k2, edges[1..].to_vec())]);
         assert_eq!(keygen.len(), 2);
     }
 
@@ -1697,13 +1225,9 @@ mod tests {
         assert!(ws.remove_wire(w(n10, n13), &mut keygen));
 
         // Check wire set was constructed correctly
-        assert_graph_nodes(&ws.graph, [n01, n21, n02, n22]);
-        assert_graph_edges_unkeyed(&ws.graph, [
+        assert_graph_nodes(&ws, [n01, n21, n02, n22]);
+        assert_graph_edges_unkeyed(&ws, [
             vec![(n01, n21)], vec![(n02, n22)],
-        ]);
-        assert_range_map(&ws.ranges, [
-            (n01, n21),
-            (n02, n22),
         ]);
         assert_eq!(keygen.len(), 2);
     }
@@ -1726,10 +1250,9 @@ mod tests {
             .expect("Expected port creation to succeed");
 
         assert_eq!(k1, k2);
-        assert_graph_edges::<_, MeshKey>(&ws.graph, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
         ])]);
-        assert_range_map(&ws.ranges, [(n00, n01), (n01, n02)]);
 
         // Remove one of the split wires and readd it.
         assert!(ws.remove_wire(w(n01, n02), &mut value_keygen));
@@ -1737,16 +1260,14 @@ mod tests {
             .expect("Expected second wire add to be successful and require no joins");
         assert_eq!(k1, k3);
         // Adding wires should be the same because the port still exists.
-        assert_graph_edges::<_, MeshKey>(&ws.graph, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
         ])]);
-        assert_range_map(&ws.ranges, [(n00, n01), (n01, n02)]);
 
 
         // Remove the port.
         assert!(ws.remove_port(port.0, port.1, &mut value_keygen));
-        assert_graph_edges(&ws.graph, [(k1, vec![(n00, n02)])]);
-        assert_range_map(&ws.ranges, [(n00, n02)]);
+        assert_graph_edges(&ws, [(k1, vec![(n00, n02)])]);
     }
     #[test]
     fn wireset_mid_port_2() {
@@ -1767,10 +1288,9 @@ mod tests {
             .expect("Expected first wire add to be successful and require no joins");
 
         assert_eq!(k1, k2);
-        assert_graph_edges::<_, MeshKey>(&ws.graph, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
         ])]);
-        assert_range_map(&ws.ranges, [(n00, n01), (n01, n02)]);
 
         // Remove one of the split wires and readd it.
         assert!(ws.remove_wire(w(n01, n02), &mut value_keygen));
@@ -1778,16 +1298,14 @@ mod tests {
             .expect("Expected second wire add to be successful and require no joins");
         assert_eq!(k1, k3);
         // Adding wires should be the same because the port still exists.
-        assert_graph_edges::<_, MeshKey>(&ws.graph, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
         ])]);
-        assert_range_map(&ws.ranges, [(n00, n01), (n01, n02)]);
 
 
         // Remove the port.
         assert!(ws.remove_port(port.0, port.1, &mut value_keygen));
-        assert_graph_edges(&ws.graph, [(k1, vec![(n00, n02)])]);
-        assert_range_map(&ws.ranges, [(n00, n02)]);
+        assert_graph_edges(&ws, [(k1, vec![(n00, n02)])]);
     }
 
     #[test]
