@@ -330,10 +330,9 @@ impl<T> WireRangeMap<T> {
     }
 
     pub fn coords_intersecting_wire(&self, w: Wire) -> impl DoubleEndedIterator<Item = Coord> {
-        let [p @ (px, py), q @ (qx, qy)] = w.endpoints();
+        let [(px, py), (qx, qy)] = w.endpoints();
         self.points_in_region(px..=qx, py..=qy)
             .map(|(c, _)| c)
-            .filter(move |&c| c != p && c != q)
     }
 
     /// Gets all the wires which overlap with the specified wire, on the same axis.

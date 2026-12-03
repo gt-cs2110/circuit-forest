@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use petgraph::prelude::UnGraphMap;
-use petgraph::visit::{Bfs, GraphBase, Walker};
+use petgraph::visit::{Bfs, GraphBase, IntoNeighbors, Visitable, Walker};
 
 use crate::engine::ValueKey;
 use crate::middle_end::string_interner::TunnelSymbol;
@@ -235,6 +235,24 @@ impl WireGraphI2 {
 impl GraphBase for WireGraphI2 {
     type NodeId = MeshKey;
     type EdgeId = ValueKey;
+}
+impl Visitable for WireGraphI2 {
+    type Map = HashSet<MeshKey>;
+
+    fn visit_map(&self) -> Self::Map {
+        Default::default()
+    }
+
+    fn reset_map(&self, map: &mut Self::Map) {
+        map.clear();
+    }
+}
+impl<'a> IntoNeighbors for &'a WireGraphI2 {
+    type Neighbors = WSNeighbors<'a>;
+
+    fn neighbors(self, a: Self::NodeId) -> Self::Neighbors {
+        self.neighbors(a)
+    }
 }
 enum WSNeighbors<'a> {
     Wire(CoordNeighbors, std::slice::Iter<'a, ConnKey>),
@@ -769,31 +787,6 @@ impl WireSet2 {
         self.graph.split_at(false, c);
     }
 
-    /// Performs a join at the given coord,
-    /// allowing two wires at the given point to be joined
-    /// if it would make sense for the geometry of the graph.
-    fn join_at_coord_with(&mut self, c: Coord, merge: impl FnOnce(ValueKey, ValueKey) -> ValueKey) {
-        let mut neighbors = self.graph.neighbors(c.into());
-
-        // Exactly two neighbors, two of which are wire joints, which form a straight wire
-        if let Some(MeshKey::Joint(p)) = neighbors.next()
-            && let Some(MeshKey::Joint(q)) = neighbors.next()
-            && neighbors.next().is_none()
-            && let Some(joined) = Wire::from_endpoints(p, q)
-        {
-            let left = Wire::from_endpoints(p, c).expect("graph edge should've formed valid wire");
-            let right = Wire::from_endpoints(c, q).expect("graph edge should've formed valid wire");
-            // Update graph:
-            let lk = self.graph_remove_wire(left).expect("removable wire");
-            let rk = self.graph_remove_wire(right).expect("removable wire");
-            self.graph.add_edge(p.into(), q.into(), merge(lk, rk));
-            // Update ranges:
-            assert!(self.ranges.remove_wire(left));
-            assert!(self.ranges.remove_wire(right));
-            assert!(self.ranges.add_wire(joined));
-        }
-    }
-
     /// Add a wire to the graph.
     /// 
     /// This function may create or join value keys,
@@ -818,7 +811,7 @@ impl WireSet2 {
 
         let q = self.graph.ranges.parallel_wires_at(q, w.horizontal())
             .map(|w| w.endpoints()[0])
-            .max()
+            .min()
             .unwrap_or(q);
 
         let w = Wire::from_endpoints(p, q).expect("wire should exist");
@@ -840,30 +833,33 @@ impl WireSet2 {
         // Note that after wire removal, some of the intersection points may disappear.
         //     In this case, we'll remove the intersections later,
         //     but we should ensure we have all the keys.
-        let (mut intersections, keys): (Vec<_>, HashSet<_>) = 
-            self.graph.ranges.coords_intersecting_wire(w)
-                .filter_map(|c| Some((c, self.find_key(c)?)))
-                .collect();
+        let ix_points: Vec<_> = [p].into_iter()
+            .chain(self.graph.ranges.coords_intersecting_wire(w).filter(|&c| c != p && c != q))
+            .chain([q])
+            .collect();
+        
+        let mut ix_keys: Vec<_> = ix_points.iter()
+            .filter_map(|&p| self.find_key(p))
+            .collect();
+        ix_keys.sort();
+        ix_keys.dedup();
 
         // Update keys for all joining wires.
-        let keys = Vec::from_iter(keys);
-        let (fill_key, rest_keys) = match keys.split_first() {
+        let (fill_key, rest_keys) = match ix_keys.split_first() {
             Some((&m, rest)) => (m, rest),
             None => (vf.gen_key(), &[][..])
         };
-        self.flood_fill(&intersections, fill_key);
+        self.graph.flood_fill(&ix_points, fill_key);
         vf.join(fill_key, rest_keys);
 
         // Add the wire, split it, and check if the edges need to be joined.
-        self.graph.add_edge(p.into(), q.into(), fill_key);
-        let added = self.ranges.add_wire(w);
-        debug_assert!(added);
-        for ix in intersections {
-            self.split_wire_on_joint(ix, w.horizontal);
+        for &[l, r] in ix_points.array_windows() {
+            let added = self.graph.add_edge(l.into(), r.into(), fill_key);
+            debug_assert!(added);
         }
 
-        self.join_at_coord_with(p, |_, _| fill_key);
-        self.join_at_coord_with(q, |_, _| fill_key);
+        self.graph.join_at(p);
+        self.graph.join_at(q);
         
         Some(fill_key)
     }
@@ -908,7 +904,7 @@ impl WireSet2 {
         // convert the port's mesh to the tunnel key.
         let edge_key = match self.find_key(tunnel) {
             Some(tunnel_key) if tunnel_key != port_key => {
-                self.flood_fill(&[c], tunnel_key);
+                self.graph.flood_fill(&[c], tunnel_key);
                 vf.join(tunnel_key, &[port_key]);
                 tunnel_key
             },
@@ -930,10 +926,11 @@ impl WireSet2 {
     pub fn remove_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
         let [p, q] = w.endpoints();
         
-        self.split_wire_on_joint(p, w.horizontal);
-        self.split_wire_on_joint(q, w.horizontal);
+        self.graph.split_at(w.horizontal, p);
+        self.graph.split_at(w.horizontal, q);
 
-        let removed: Vec<_> = self.ranges
+        // FIXME: POW is reduced here, only presenting wires in region
+        let removed: Vec<_> = self.graph.ranges
             .parallel_overlapping_wires(w)
             .collect();
         // Nothing to remove, so no need to continue:
@@ -941,14 +938,13 @@ impl WireSet2 {
             return false;
         }
 
-        let mut deleted_keys = HashSet::new();
-        for &w in &removed {
-            let k = self.graph_remove_wire(w).expect("key should be deleted");
-            deleted_keys.insert(k);
-
-            let result = self.ranges.remove_wire(w);
-            debug_assert!(result);
-        }
+        let mut deleted_keys: HashSet<_> = removed.iter()
+            .map(|w| w.endpoints())
+            .map(|[p, q]| {
+                self.graph.remove_edge(p.into(), q.into())
+                    .expect("key should have been deleted")
+            })
+            .collect();
 
         // Get any points attached to the removed wire.
         // Since we're going to join right after this, make sure to have an extra point
@@ -963,8 +959,8 @@ impl WireSet2 {
         // Join any wires with excess splits.
         for w in removed {
             let [l, r] = w.endpoints();
-            self.join_at_coord(l);
-            self.join_at_coord(r);
+            self.graph.join_at(l);
+            self.graph.join_at(r);
         }
         coords.retain(|&c| self.graph.contains_node(c.into()));
         
@@ -990,7 +986,7 @@ impl WireSet2 {
                     .collect();
                 
                 let split_key = vf.split(k, &group);
-                self.flood_fill(&[c], split_key);
+                self.graph.flood_fill(&[c], split_key);
             }
         }
         for k in deleted_keys {
@@ -1015,7 +1011,7 @@ impl WireSet2 {
         };
         debug_assert!(it.next().is_none(), "Function port should only have 1 neighbor");
 
-        let Some(k) = self.graph_remove_edge(port, c.into()) else {
+        let Some(k) = self.graph.remove_edge(port, c.into()) else {
             return false;
         };
         debug_assert!(!self.graph.contains_node(port), "Function port should no longer exist");
@@ -1027,7 +1023,7 @@ impl WireSet2 {
             false => vf.delete_key(k),
         }
 
-        self.join_at_coord(c);
+        self.graph.join_at(c);
         true
     }
 
@@ -1040,7 +1036,7 @@ impl WireSet2 {
         let Some(MeshKey::Joint(c)) = self.graph.neighbors(port).find(|&n| n != tunnel.into()) else {
             return false;
         };
-        let Some(k) = self.graph_remove_edge(port, tunnel.into()) else {
+        let Some(k) = self.graph.remove_edge(port, tunnel.into()) else {
             return false;
         };
 
@@ -1058,43 +1054,11 @@ impl WireSet2 {
 
             if let Some(ports) = m_ports {
                 let split_key = vf.split(k, &ports);
-                self.flood_fill(&[c], split_key);
+                self.graph.flood_fill(&[c], split_key);
             }
         }
 
         self.remove_port(key, 0, vf)
-    }
-
-    /// Replaces the [`ValueKey`] of all wires connecting to the Coord
-    /// with the specified flood key.
-    /// 
-    /// All wires with a path to the coordinate that are not of the flood key
-    /// are replaced with the flood key.
-    /// 
-    /// This returns the set of keys which were traversed.
-    fn flood_fill(&mut self, entry_points: &[Coord], flood_key: ValueKey) -> Vec<MeshKey> {
-        let mut frontier: Vec<MeshKey> = entry_points.iter()
-            .map(|&c| c.into())
-            .collect();
-        let mut consumed = 0;
-
-        while consumed < frontier.len() {
-            let k = frontier[consumed];
-            consumed += 1;
-
-            let edges_to_flood: Vec<_> = self.graph.edges(k)
-                .filter(|&(_, _, &key)| key != flood_key)
-                .map(|(n1, n2, _)| (n1, n2))
-                .collect();
-            for (n1, n2) in edges_to_flood {
-                if let Some(k) = self.graph.edge_weight_mut(n1, n2) {
-                    *k = flood_key;
-                }
-                frontier.push(n2);
-            }
-        }
-
-        frontier
     }
 
     /// Gets all wire segments coinciding at the specified coords.
@@ -1102,18 +1066,18 @@ impl WireSet2 {
     /// This returns all wire segments, including segments that this coord
     /// is in the middle of.
     pub fn wires_at_coord(&self, c: Coord) -> impl Iterator<Item = Wire> {
-        self.ranges.wires_at_coord(c)
+        self.graph.ranges.wires_at_coord(c)
     }
 
     /// Gets all of the wires defined in the set.
     pub fn wires(&self) -> impl Iterator<Item=Wire> {
-        self.ranges.wires()
+        self.graph.ranges.wires()
     }
 
     /// Gets all of the wires in the set and their associated value keys.
     pub fn wire_values_iter(&self) -> impl Iterator<Item=(Wire, ValueKey)> {
         self.graph.all_edges()
-            .filter_map(|(m1, m2, &vk)| match (m1, m2) {
+            .filter_map(|(m1, m2, vk)| match (m1, m2) {
                 (MeshKey::Joint(p), MeshKey::Joint(q)) => Some((Wire::from_endpoints(p, q).unwrap(), vk)),
                 _ => None
             })
