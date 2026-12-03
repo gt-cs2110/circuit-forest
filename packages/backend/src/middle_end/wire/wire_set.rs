@@ -373,7 +373,6 @@ impl WireSet {
 
         // p, q now only encompasses the empty space
         // Delete each wire in the range.
-        // FIXME: POW is reduced here, only presenting wires in region
         let w = Wire::from_endpoints(p, q).expect("wire should exist");
         let removed_wires: Vec<_> = self.graph.ranges
             .parallel_overlapping_wires(w)
@@ -485,7 +484,6 @@ impl WireSet {
         self.graph.split_at(w.horizontal, p);
         self.graph.split_at(w.horizontal, q);
 
-        // FIXME: POW is reduced here, only presenting wires in region
         let removed: Vec<_> = self.graph.ranges
             .parallel_overlapping_wires(w)
             .collect();
