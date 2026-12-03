@@ -87,19 +87,6 @@ impl Wire {
             false => self.x == c.0 && (self.y <= c.1) && (c.1 - self.y <= self.length.get()),
         }
     }
-
-    /// Creates an iterable of every coordinate in the wire.
-    pub fn coord_iter(&self) -> impl DoubleEndedIterator<Item=Coord> {
-        let range = match self.horizontal {
-            true  => self.x ..= self.x + self.length.get(),
-            false => self.y ..= self.y + self.length.get(),
-        };
-        let mapper = |c| match self.horizontal {
-            true  => (c, self.y),
-            false => (self.x, c),
-        };
-        range.map(mapper)
-    }
 }
 
 #[cfg(test)]

@@ -505,13 +505,13 @@ impl WireSet {
         // Get any points attached to the removed wire.
         // Since we're going to join right after this, make sure to have an extra point
         //    in case the wire gets joined.
-        let mut coords = Vec::from_iter(w.coord_iter());
-        coords.extend({
-            w.coord_iter().filter_map(|c| match self.graph.neighbors(c.into()).next()? {
-                MeshKey::Joint(w) => Some(w),
-                _ => None
-            })
-        });
+        let mut coords = vec![];
+        for c in self.graph.ranges.coords_intersecting_wire(w) {
+            match self.graph.ranges.parallel_wires_at(c, !w.horizontal).next() {
+                Some(w) => coords.extend(w.endpoints()),
+                None => coords.push(c),
+            }
+        }
         // Join any wires with excess splits.
         for w in removed {
             let [l, r] = w.endpoints();
