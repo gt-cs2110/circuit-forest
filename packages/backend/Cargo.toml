@@ -8,7 +8,7 @@ default=["serde"]
 serde=["dep:serde", "dep:serde_json"]
 
 [dependencies]
-petgraph = "0.8.3"
+pathfinding = "4.17.0"
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 serde_json = { version = "1.0.145", optional = true }
 slotmap = "1.0.7"

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use petgraph::visit::{Bfs, GraphBase, IntoNeighbors, Visitable, Walker};
+use pathfinding::directed::bfs::bfs_reach;
 
 use crate::engine::ValueKey;
 use crate::middle_end::string_interner::TunnelSymbol;
@@ -235,28 +235,6 @@ impl WireGraphI2 {
         }
 
         frontier
-    }
-}
-impl GraphBase for WireGraphI2 {
-    type NodeId = MeshKey;
-    type EdgeId = ValueKey;
-}
-impl Visitable for WireGraphI2 {
-    type Map = HashSet<MeshKey>;
-
-    fn visit_map(&self) -> Self::Map {
-        Default::default()
-    }
-
-    fn reset_map(&self, map: &mut Self::Map) {
-        map.clear();
-    }
-}
-impl<'a> IntoNeighbors for &'a WireGraphI2 {
-    type Neighbors = WSNeighbors<'a>;
-
-    fn neighbors(self, a: Self::NodeId) -> Self::Neighbors {
-        self.neighbors(a)
     }
 }
 enum WSNeighbors<'a> {
@@ -521,9 +499,9 @@ impl WireSet {
         // Split the value keys for wire meshes that have been split:
         let mut traversed_keys = HashSet::new();
         while let Some(c) = coords.pop() {
-            let group_set: HashSet<_> = Bfs::new(&self.graph, c.into())
-                .iter(&self.graph)
-                .collect();
+            let group_set: HashSet<_> = 
+                bfs_reach(c.into(), |&mk| self.graph.neighbors(mk))
+                    .collect();
             coords.retain(|&c| !group_set.contains(&c.into()));
 
             let k = self.find_key(c)
@@ -594,8 +572,7 @@ impl WireSet {
         // If other tunnels with the label still exist, the port's mesh might be disconnected from them.
         // Check they are connected (e.g., traversal hits the tunnel) and split if not.
         if self.graph.contains_node(tunnel.into()) {
-            let m_ports: Option<Vec<_>> = Bfs::new(&self.graph, port)
-                .iter(&self.graph)
+            let m_ports: Option<Vec<_>> = bfs_reach(port, |&mk| self.graph.neighbors(mk))
                 .filter_map(|mk| match mk {
                     MeshKey::Conn(ConnKey::Tunnel(t)) if t == tunnel => Some(None),
                     MeshKey::Conn(ConnKey::Port(key, index)) => Some(Some((key, index))),
