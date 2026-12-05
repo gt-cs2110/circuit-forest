@@ -213,7 +213,7 @@ impl WireGraphI2 {
     /// are replaced with the flood key.
     /// 
     /// This returns the set of keys which were traversed.
-    fn flood_fill(&mut self, entry_points: &[Coord], flood_key: ValueKey) -> Vec<MeshKey> {
+    fn flood_fill<K: Copy + Into<MeshKey>>(&mut self, entry_points: &[K], flood_key: ValueKey) -> Vec<MeshKey> {
         let mut frontier: Vec<MeshKey> = entry_points.iter()
             .map(|&c| c.into())
             .collect();
@@ -587,9 +587,6 @@ impl WireSet {
     #[must_use]
     pub fn remove_tunnel(&mut self, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
         let port = (key, 0).into();
-        let Some(MeshKey::Joint(c)) = self.graph.neighbors(port).find(|&n| n != tunnel.into()) else {
-            return false;
-        };
         let Some(k) = self.graph.remove_edge(port, tunnel.into()) else {
             return false;
         };
@@ -608,7 +605,7 @@ impl WireSet {
 
             if let Some(ports) = m_ports {
                 let split_key = vf.split(k, &ports);
-                self.graph.flood_fill(&[c], split_key);
+                self.graph.flood_fill(&[port], split_key);
             }
         }
 
