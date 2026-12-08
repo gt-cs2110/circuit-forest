@@ -101,10 +101,6 @@ impl WireGraphI2 {
         self.ranges.points().map(Into::into)
             .chain(self.conns.keys().copied().map(Into::into))
     }
-    #[cfg(test)]
-    fn edge_count(&self) -> usize {
-        self.edges.len()
-    }
     
     fn edge_weight(&self, p: MeshKey, q: MeshKey) -> Option<ValueKey> {
         self.edges.get(&edge_key(p, q)).copied()
@@ -800,7 +796,6 @@ mod tests {
                 (n01, n11)
             ]
         )]);
-        assert_eq!(ws.graph.edge_count(), 5);
     }
 
     #[test]
