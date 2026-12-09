@@ -79,7 +79,7 @@ fn vecset_remove<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
 type WSRangeMap = WireRangeMap<Vec<ConnKey>>;
 type ConnMap = HashMap<ConnKey, Vec<MeshKey>>;
 #[derive(Debug, Default)]
-struct WireGraphI2 {
+struct WireGraph {
     ranges: WSRangeMap,
     
     conns: ConnMap,
@@ -94,7 +94,7 @@ fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> W
             MeshKey::Conn(k) => WSNeighbors::Conn(get_iter(conns.get(&k))),
         }
 }
-impl WireGraphI2 {
+impl WireGraph {
     fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
         ws_neighbors(&self.ranges, &self.conns, k)
     }
@@ -288,7 +288,7 @@ pub trait ValueFinalizer {
 /// The connection of wires in a circuit.
 #[derive(Debug, Default)]
 pub struct WireSet {
-    graph: WireGraphI2,
+    graph: WireGraph,
 }
 
 impl WireSet {
