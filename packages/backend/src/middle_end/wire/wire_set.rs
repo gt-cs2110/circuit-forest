@@ -56,6 +56,16 @@ impl From<TunnelSymbol> for MeshKey {
         ConnKey::from(value).into()
     }
 }
+impl TryFrom<MeshKey> for (ComponentKey, usize) {
+    type Error = ();
+
+    fn try_from(value: MeshKey) -> Result<Self, Self::Error> {
+        match value {
+            MeshKey::Conn(ConnKey::Port(k, i)) => Ok((k, i)),
+            _ => Err(())
+        }
+    }
+}
 
 fn edge_key(p: MeshKey, q: MeshKey) -> [MeshKey; 2] {
     super::minmax(p, q)
@@ -271,10 +281,8 @@ pub trait ValueFinalizer {
     fn update_key(&mut self, k: ValueKey);
     /// Joins the objects linked to the specified keys into the [`into`] key.
     fn join(&mut self, into: ValueKey, keys: &[ValueKey]);
-    /// Splits the objects linked into a new value key.
-    fn split(&mut self, key: ValueKey, split_off: &[(ComponentKey, usize)]) -> ValueKey;
-    /// Connects a port to a given value key.
-    fn connect_port(&mut self, gate: ComponentKey, index: usize, key: ValueKey);
+    /// Connects the specified ports into the value key.
+    fn connect(&mut self, key: ValueKey, ports: &[MeshKey]);
 }
 
 /// The connection of wires in a circuit.
@@ -414,7 +422,7 @@ impl WireSet {
         
         let vk = self.find_key(c).unwrap_or_else(|| vf.gen_key());
         self.graph.add_edge(c.into(), port, vk);
-        vf.connect_port(key, index, vk);
+        vf.connect(vk, &[port]);
 
         Some(vk)
     }
@@ -477,11 +485,6 @@ impl WireSet {
         // We split all meshes that are now disconnected due to the wire removal.
         let mut coords: Vec<_> = self.graph.ranges.coords_intersecting_wire(w).collect();
         while let Some(c) = coords.pop() {
-            let group_set: HashSet<_> = 
-                bfs_reach(c.into(), |&mk| self.graph.neighbors(mk))
-                    .collect();
-            coords.retain(|&c| !group_set.contains(&c.into()));
-
             let k = self.find_key(c)
                 .expect("coordinate should have an assigned key");
             
@@ -489,15 +492,15 @@ impl WireSet {
             // If we try to keep more than once, we must split,
             // since the mesh has now broken apart.
             if !deleted_keys.remove(&k) {
-                let group: Vec<_> = group_set.iter()
-                    .filter_map(|&mk| match mk {
-                        MeshKey::Conn(ConnKey::Port(k, i)) => Some((k, i)),
-                        _ => None
-                    })
-                    .collect();
-                
-                let split_key = vf.split(k, &group);
-                self.graph.flood_fill(&[c], split_key);
+                let nk = vf.gen_key();
+                let reach = self.graph.flood_fill(&[c], nk);
+                vf.connect(nk, &reach);
+            } else {
+                // Remove coords from this component that we shouldn't traverse later:
+                let group_set: HashSet<_> = 
+                    bfs_reach(c.into(), |&mk| self.graph.neighbors(mk))
+                        .collect();
+                coords.retain(|&c| !group_set.contains(&c.into()));
             }
         }
 
@@ -552,24 +555,20 @@ impl WireSet {
     #[must_use]
     pub fn remove_tunnel(&mut self, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
         let port = (key, 0).into();
-        let Some(k) = self.graph.remove_edge(port, tunnel.into()) else {
+        if self.graph.remove_edge(port, tunnel.into()).is_none() {
             return false;
-        };
+        }
 
         // If other tunnels with the label still exist, the port's mesh might be disconnected from them.
         // Check they are connected (e.g., traversal hits the tunnel) and split if not.
         if self.graph.contains_node(tunnel.into()) {
-            let m_ports: Option<Vec<_>> = bfs_reach(port, |&mk| self.graph.neighbors(mk))
-                .filter_map(|mk| match mk {
-                    MeshKey::Conn(ConnKey::Tunnel(t)) if t == tunnel => Some(None),
-                    MeshKey::Conn(ConnKey::Port(key, index)) => Some(Some((key, index))),
-                    _ => None
-                })
-                .collect();
+            let connected = bfs_reach(port, |&mk| self.graph.neighbors(mk))
+                .any(|mk| mk == tunnel.into());
 
-            if let Some(ports) = m_ports {
-                let split_key = vf.split(k, &ports);
-                self.graph.flood_fill(&[port], split_key);
+            if !connected {
+                let nk = vf.gen_key();
+                let reach = self.graph.flood_fill(&[port], nk);
+                vf.connect(nk, &reach);
             }
         }
 
@@ -637,11 +636,8 @@ mod tests {
                 self.0.remove(k);
             }
         }
-        fn split(&mut self, _: ValueKey, _: &[(ComponentKey, usize)]) -> ValueKey {
-            self.gen_key()
-        }
-        
-        fn connect_port(&mut self, _: ComponentKey, _: usize, _: ValueKey) {}
+
+        fn connect(&mut self, _: ValueKey, _: &[MeshKey]) {}
     }
 
     /// Asserts nodes of the graph are exactly the specified node list.
@@ -1132,6 +1128,12 @@ mod tests {
 
         // Remove nodes:
         assert!(ws.remove_wire(w(n01, n11), &mut keygen));
+        assert_graph_edges_unkeyed(&ws, [vec![
+            (n00, n02),
+            (n10, n12),
+            (n10, n00),
+            (n12, n02),
+        ]]);
         assert_eq!(keygen.len(), 1);
     }
 

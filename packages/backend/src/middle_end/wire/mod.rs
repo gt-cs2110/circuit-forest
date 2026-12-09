@@ -12,6 +12,7 @@ use std::num::NonZero;
 use crate::middle_end::{Axis, Coord};
 
 use range_map::WireRangeMap;
+pub(crate) use wire_set::MeshKey;
 pub use wire_set::{WireSet, ValueFinalizer};
 
 fn minmax<T: Ord>(p: T, q: T) -> [T; 2] {
