@@ -474,26 +474,8 @@ impl WireSet {
             })
             .collect();
 
-        // Get any points attached to the removed wire.
-        // Since we're going to join right after this, make sure to have an extra point
-        //    in case the wire gets joined.
-        let mut coords = vec![];
-        for c in self.graph.ranges.coords_intersecting_wire(w) {
-            match self.graph.ranges.parallel_wires_at(c, !w.horizontal).next() {
-                Some(w) => coords.extend(w.endpoints()),
-                None => coords.push(c),
-            }
-        }
-        // Join any wires with excess splits.
-        for w in removed {
-            let [l, r] = w.endpoints();
-            self.graph.join_at(l);
-            self.graph.join_at(r);
-        }
-        coords.retain(|&c| self.graph.contains_node(c.into()));
-        
-        // Split the value keys for wire meshes that have been split:
-        let mut traversed_keys = HashSet::new();
+        // We split all meshes that are now disconnected due to the wire removal.
+        let mut coords: Vec<_> = self.graph.ranges.coords_intersecting_wire(w).collect();
         while let Some(c) = coords.pop() {
             let group_set: HashSet<_> = 
                 bfs_reach(c.into(), |&mk| self.graph.neighbors(mk))
@@ -503,9 +485,10 @@ impl WireSet {
             let k = self.find_key(c)
                 .expect("coordinate should have an assigned key");
             
-            deleted_keys.remove(&k);
-            // Split key if duplicate:
-            if !traversed_keys.insert(k) {
+            // Keep the key if a mesh for it still exists.
+            // If we try to keep more than once, we must split,
+            // since the mesh has now broken apart.
+            if !deleted_keys.remove(&k) {
                 let group: Vec<_> = group_set.iter()
                     .filter_map(|&mk| match mk {
                         MeshKey::Conn(ConnKey::Port(k, i)) => Some((k, i)),
@@ -517,8 +500,16 @@ impl WireSet {
                 self.graph.flood_fill(&[c], split_key);
             }
         }
+
+        // Delete keys which are no longer connected.
         for k in deleted_keys {
             vf.delete_key(k);
+        }
+        // Join any wires that no longer need to be split.
+        for w in removed {
+            let [l, r] = w.endpoints();
+            self.graph.join_at(l);
+            self.graph.join_at(r);
         }
 
         true
