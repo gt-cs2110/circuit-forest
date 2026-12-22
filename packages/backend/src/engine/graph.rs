@@ -148,15 +148,21 @@ impl CircuitGraph {
     }
 
     /// Connect a value node to a function port.
-    pub fn connect(&mut self, wire: ValueKey, port: FunctionPort) {
-        self.disconnect(port);
+    /// 
+    /// If connecting the port required dislodging a different value key,
+    /// that key is returned.
+    pub fn connect(&mut self, wire: ValueKey, port: FunctionPort) -> Option<ValueKey> {
+        let disconnected = self.disconnect(port);
         self.functions[port.gate].links[port.index].replace(wire);
 
         self.values[wire].links.insert(port);
         self.attach_bitsize(wire, self.functions[port.gate].port_props[port.index].bitsize);
+        disconnected
     }
-    /// Disconnect an associated value node (if one exists) from a function port.
-    pub fn disconnect(&mut self, port: FunctionPort) {
+    /// Disconnect an associated value node from a function port.
+    /// 
+    /// This returns the value key that was disconnected (if one exists).
+    pub fn disconnect(&mut self, port: FunctionPort) -> Option<ValueKey> {
         let old_port = self.functions[port.gate].links[port.index];
         // If there was something there, remove it from the other side:
         if let Some(node) = old_port {
@@ -165,6 +171,7 @@ impl CircuitGraph {
 
             self.recalculate_bitsize(node);
         }
+        old_port
     }
     /// Clears all ports from a function node.
     pub fn clear_edges(&mut self, gate: FunctionKey) {
@@ -195,18 +202,6 @@ impl CircuitGraph {
             self.values.remove(k);
         }
         self.recalculate_bitsize(main);
-    }
-
-    /// Removes all ports in `off_ports` from `main`, attaching it into a new node.
-    pub fn split_off(&mut self, main: ValueKey, off_ports: impl IntoIterator<Item=FunctionPort>) -> ValueKey {
-        let new_value = self.add_value();
-        for port in off_ports {
-            if self.values[main].links.contains(&port) {
-                self.connect(new_value, port);
-            }
-        }
-
-        new_value
     }
 }
 
@@ -306,7 +301,8 @@ mod tests {
         graph.connect(value1, FunctionPort { gate: func2, index: 0 });
 
         // Split off func2 port
-        let value2 = graph.split_off(value1, [FunctionPort { gate: func2, index: 0 }]);
+        let value2 = graph.add_value();
+        assert_eq!(graph.connect(value2, FunctionPort { gate: func2, index: 0 }), Some(value1));
 
         // Verify value1 links
         assert_eq!(graph.values[value1].links.len(), 1);

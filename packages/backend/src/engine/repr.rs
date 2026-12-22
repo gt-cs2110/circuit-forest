@@ -158,10 +158,19 @@ impl Circuit<'_> {
         }
     }
 
+    /// Connects a set of ports to the specified value key.
+    pub fn connect(&mut self, nk: ValueKey, ports: impl IntoIterator<Item=FunctionPort>) {
+        for port in ports {
+            if let Some(dk) = circ!(self.graphs).connect(nk, port) {
+                circ!(self.states).transient.mark_update(dk, true);
+            }
+        }
+        circ!(self.states).transient.mark_update(nk, true);
+    }
+
     /// Connect a wire to a port in the Circuit's graph.
     pub fn connect_one(&mut self, wire: ValueKey, port: FunctionPort) {
-        circ!(self.graphs).connect(wire, port);
-        circ!(self.states).transient.mark_update(wire, true);
+        self.connect(wire, [port]);
     }
 
     /// Clear the function node of connections and connect all of the passed ports to it.
@@ -169,10 +178,7 @@ impl Circuit<'_> {
         circ!(self.graphs).clear_edges(gate);
         ports.iter().copied()
             .enumerate()
-            .for_each(|(index, wire)| {
-                circ!(self.graphs).connect(wire, FunctionPort { gate, index });
-                circ!(self.states).transient.mark_update(wire, true);
-            });
+            .for_each(|(index, wire)| self.connect_one(wire, FunctionPort { gate, index }));
     }
 
     /// Propagates an update through the circuit
@@ -242,18 +248,6 @@ impl Circuit<'_> {
         }
 
         circ!(self.states).transient.mark_update(main, true);
-    }
-    /// Splits a value node into two.
-    /// This separates all the `off_ports` into a new value node
-    /// and returns a key to the newly created node.
-    pub fn split(&mut self, key: ValueKey, off_ports: impl IntoIterator<Item=FunctionPort>) -> ValueKey {
-        let new_value = circ!(self.graphs).split_off(key, off_ports);
-
-        circ!(self.states).init_value(new_value);
-        circ!(self.states).transient.mark_update(key, true);
-        circ!(self.states).transient.mark_update(new_value, true);
-
-        new_value
     }
 
     /// This is just used to implement [`ValueFinalizer`].
@@ -344,7 +338,8 @@ mod tests {
         circuit.connect_one(value1, FunctionPort { gate: func2, index: 0 });
 
         // Split off func2 from value1
-        let value2 = circuit.split(value1, [FunctionPort { gate: func2, index: 0 }]);
+        let value2 = circuit.add_value_node();
+        circuit.connect_one(value2, FunctionPort { gate: func2, index: 0 });
 
         // Verify graphs and state
         assert_eq!(circuit.forest.graphs[circuit.key].values[value1].links.len(), 1);

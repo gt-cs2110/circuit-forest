@@ -214,18 +214,11 @@ impl ValueFinalizer for CircuitFinalizer<'_> {
         self.engine.join(into, keys);
     }
 
-    fn split(&mut self, key: ValueKey, split_off: &[(ComponentKey, usize)]) -> ValueKey {
-        let split_off = split_off.iter()
-            .filter_map(|&(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
-        self.engine.split(key, split_off)
-    }
-    
-    fn connect_port(&mut self, gate: ComponentKey, index: usize, key: ValueKey) {
-        if let Some(props) = self.components.get(gate)
-            && let Some(gate) = props.gate
-        {
-            self.engine.connect_one(key, FunctionPort { gate, index });
-        }
+    fn connect(&mut self, key: ValueKey, ports: &[wire::MeshKey]) {
+        let ports = ports.iter()
+            .filter_map(|&mk| mk.try_into().ok())
+            .filter_map(|(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
+        self.engine.connect(key, ports);
     }
 }
 impl MiddleCircuit<'_> {
