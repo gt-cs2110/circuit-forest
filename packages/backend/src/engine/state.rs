@@ -167,10 +167,7 @@ impl CircuitState {
 
                 // Update all input values in function state:
                 let old_values = state.ports.clone();
-                let it = gate.links.iter()
-                    .zip(&gate.port_props)
-                    .zip(&mut state.ports);
-                for ((&port, props), port_value) in it {
+                for ((props, port), port_value) in gate.port_iter().zip(&mut state.ports) {
                     // Update inputs
                     if props.ty.accepts_input() {
                         // Replace any disconnected ports and mismatched bitsizes with floating
@@ -280,7 +277,7 @@ impl CircuitState {
             for p in &graph[node].links {
                 if !graph.is_passive(*p) || !gates.insert(p.gate) { continue; }
 
-                for (&link, props) in std::iter::zip(&graph[p.gate].links, &graph[p.gate].port_props) {
+                for (props, link) in graph[p.gate].port_iter() {
                     if props.ty != PortType::Passive { continue; }
                     // Value nodes with mismatched bitsizes aren't part of a net.
                     let Some((m, bitsize)) = link.and_then(|m| Some((m, graph[m].bitsize?))) else { continue };

@@ -72,6 +72,11 @@ impl FunctionNode {
         
         Self { func, links, port_props }
     }
+
+    /// Gets an iterator of all the ports, providing each port's properties and the linked value key.
+    pub fn port_iter(&self) -> impl DoubleEndedIterator<Item = (&PortProperties, Option<ValueKey>)> {
+        std::iter::zip(&self.port_props, self.links.iter().copied())
+    }
 }
 
 /// A circuit structure.
