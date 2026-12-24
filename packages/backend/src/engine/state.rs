@@ -131,7 +131,9 @@ impl CircuitState {
                 }
                 return false;
             }
-            // 1. Update circuit state at start of cycle, save functions to waken in frontier
+
+            // 1. Update value state (+ travel through passive ports) at start of iteration.
+            //     Save functions to awaken in the second pass.
             let batch = std::mem::take(&mut self.transient.values);
             let mut net_resolved = HashSet::new();
             for (node, &PropagationState { recalculate }) in batch.iter() {
@@ -153,36 +155,43 @@ impl CircuitState {
                     });
                 }
             }
-            // 2. For all functions to waken, apply function and save triggers for next cycle
+
+            // 2. Update all function states by applying the function.
+            //    Save value states to update for the next iteration.
             for gate_idx in std::mem::take(&mut self.transient.functions) {
                 let gate = &graph[gate_idx];
                 let state = &mut self.functions[gate_idx];
 
-                // Update inputs:
+                // Update all input values in function state:
                 let old_values = state.ports.clone();
                 let it = gate.links.iter()
                     .zip(&gate.port_props)
                     .zip(&mut state.ports);
                 for ((&port, props), port_value) in it {
-                    if matches!(props.ty, PortType::Output) { continue; }
-                    // Update inputs and inouts
-                    // Replace any disconnected ports and mismatched bitsizes with floating
-                    *port_value = port
-                        .filter(|&n| graph[n].bitsize == Some(props.bitsize))
-                        .map(|n| self.values[n].get_value())
-                        .unwrap_or_else(|| bitarr![Z; props.bitsize]);
+                    // Update inputs
+                    if props.ty.accepts_input() {
+                        // Replace any disconnected ports and mismatched bitsizes with floating
+                        *port_value = port
+                            .filter(|&n| graph[n].bitsize == Some(props.bitsize))
+                            .map_or_else(
+                                || bitarr![Z; props.bitsize],
+                                |n| self.values[n].get_value()
+                            );
+                    }
                 }
                 
+                // Apply function:
                 let ctx = RunContext {
                     graphs,
                     old_ports: &old_values,
                     new_ports: &state.ports,
                     inner_state: state.inner.as_mut()
                 };
+                // Push outputs:
                 for PortUpdate { index, value } in gate.func.run(ctx) {
-                    // Push outputs:
                     debug_assert!(graph[gate_idx].port_props[index].ty.accepts_output(), "Input port cannot be updated");
                     debug_assert_eq!(graph[gate_idx].port_props[index].bitsize, value.len(), "Expected value to have matching bitsize");
+                    // Only trigger value update if value changed:
                     if self[gate_idx].ports[index] != value {
                         self[gate_idx].ports[index] = value;
                         
@@ -202,15 +211,15 @@ impl CircuitState {
     ///
     /// This returns whether the update should propagate to the node's readers.
     fn resolve_value(&mut self, graph: &CircuitGraph, node: ValueKey, recalculate: RecalcState) -> bool {
-        // Remove issues b/c of update
+        // Clear node errors, since update may have invalidated them:
         self[node].clear_issues();
+
+        // Skip recalculation, but trigger update.
         if matches!(recalculate, RecalcState::Pass) { return true; }
 
-        // Iterator of all port values
-        // We join them using a join algorithm.
-        // If the value changes after this join,
-        // then we know we should propagate the update to the function.
-
+        // Compute the value's new data.
+        // To do so, we reduce the sequence of inputs using the "join" operation.
+        // Along the way, we also check for short circuits and output issue if one exists.
         let result = match graph[node].bitsize {
             Some(s) => {
                 // Get all port values feeding into value
@@ -237,6 +246,8 @@ impl CircuitState {
             }
         };
 
+        // Determine whether we need to trigger update,
+        // which we should if we are signaled to force pass OR the value changed.
         let changed = self.get_node_value(node) != result;
         self[node].value = result;
         matches!(recalculate, RecalcState::RecalcPass) || changed

@@ -38,9 +38,7 @@ pub enum PortType {
     /// A port which accepts incoming signals.
     Input, 
     /// A port which provides outgoing signals.
-    Output, 
-    /// A port which can accept and provide signals.
-    Inout,
+    Output,
     /// A port which neither accepts nor provides signals,
     /// but instead electrically connects to other passive ports (e.g., splitters).
     ///
@@ -50,12 +48,12 @@ pub enum PortType {
 impl PortType {
     /// Checks if the port type accepts input signals.
     pub fn accepts_input(self) -> bool {
-        matches!(self, PortType::Input | PortType::Inout)
+        matches!(self, PortType::Input)
     }
 
     /// Checks if the port type provides outgoing signals.
     pub fn accepts_output(self) -> bool {
-        matches!(self, PortType::Output | PortType::Inout)
+        matches!(self, PortType::Output)
     }
 }
 /// The properties of a port for a digital logic component.
