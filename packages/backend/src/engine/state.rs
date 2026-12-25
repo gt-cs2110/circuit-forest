@@ -311,25 +311,26 @@ impl CircuitState {
         // Resolve each net's value (forcing then normal driving)
         // root --> value
         let mut net_states = vec![NetState::default(); n_bits];
+        
+        // If any of the nodes require recalculation, then recalculate entire net:
+        let should_recalc = offsets.keys()
+            .any(|&n| batch.get(n).is_some_and(|ps| ps.recalculate));
         for &node in offsets.keys() {
-            let ps = batch.get(node).copied().unwrap_or_default();
             let value = self.get_node_value(node);
 
-            let force_no_recalc = !ps.recalculate && ps.force_pass;
-            if force_no_recalc && Some(value.len()) == graph[node].bitsize {
-                for (b, st) in std::iter::zip(offsets[&node].., value) {
-                    net_states[roots[b]].force(st);
-                }
-            }
-        }
-        for &node in offsets.keys() {
-            let drivers = graph[node].links.iter()
-                .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
-                .map(|&p| self.get_port_value(p));
-            for value in drivers {
+            let mut drive = |value| {
                 for (b, st) in std::iter::zip(offsets[&node].., value) {
                     net_states[roots[b]].drive(st);
                 }
+            };
+            match should_recalc {
+                true => {
+                    graph[node].links.iter()
+                        .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
+                        .map(|&p| self.get_port_value(p))
+                        .for_each(drive);
+                },
+                false => drive(value)
             }
         }
 
@@ -338,17 +339,16 @@ impl CircuitState {
         for &node in offsets.keys() {
             self[node].clear_issues();
 
-            let ps = batch.get(node).copied().unwrap_or(PropagationState {
-                recalculate: true,
-                force_pass: false
-            });
-            
+            let ps = PropagationState {
+                recalculate: should_recalc,
+                force_pass: batch.get(node).is_some_and(|ps| ps.force_pass),
+            };
             let (m_new_value, changed) = ps.run_update(self[node].value, || {
                 let bits = offsets[&node]..offsets[&node] + graph[node].bitsize.map_or(0, usize::from);
                 let result: BitArray = bits.clone()
-                    .map(|b| net_states[roots[b]].value())
+                    .map(|b| net_states[roots[b]].value)
                     .collect();
-                if bits.into_iter().any(|b| net_states[roots[b]].is_short()) {
+                if bits.into_iter().any(|b| net_states[roots[b]].short) {
                     self[node].add_issue(ValueIssue::ShortCircuit);
                 }
 
@@ -367,56 +367,34 @@ impl CircuitState {
 }
 
 /// The resolved state of a single net (a set of bits connected by passive components).
-#[derive(Clone, Copy, Default)]
-enum NetState {
-    /// No driver has driven a non-Z value to this net.
-    #[default]
-    Undriven,
-    /// Exactly one driver has driven a non-Z value to this net.
-    Driven(BitState),
-    /// Multiple drivers have driven non-Z values to this net (holding the joined value).
-    Short(BitState),
-    /// This net's value was forced (see [`RecalcState::Pass`]) and ignores its drivers.
-    Forced(BitState)
+#[derive(Clone, Copy)]
+struct NetState {
+    /// The current value of the net.
+    value: BitState,
+    /// Whether the net short circuited.
+    short: bool
+}
+impl Default for NetState {
+    fn default() -> Self {
+        Self { value: BitState::Imped, short: false }
+    }
 }
 impl NetState {
     /// Joins two bit states (equivalent to [`BitArray::join`] for a single bit).
-    fn join(a: BitState, b: BitState) -> BitState {
+    /// 
+    /// This returns the joined value and whether the result short circuited.
+    fn join(a: BitState, b: BitState) -> (BitState, bool) {
         match (a, b) {
-            (BitState::Imped, st) | (st, BitState::Imped) => st,
-            (a, b) if a == b => a,
-            _ => BitState::Unk
+            (BitState::Imped, st) | (st, BitState::Imped) => (st, false),
+            (a, b) if a == b => (a, false),
+            _ => (BitState::Unk, true)
         }
-    }
-
-    /// Gets the value of this net.
-    fn value(self) -> BitState {
-        match self {
-            NetState::Undriven => BitState::Imped,
-            NetState::Driven(st) | NetState::Short(st) | NetState::Forced(st) => st
-        }
-    }
-    /// Checks whether this net is short circuited.
-    fn is_short(self) -> bool {
-        matches!(self, NetState::Short(_))
-    }
-
-    /// Joins a forced value into this net.
-    fn force(&mut self, st: BitState) {
-        let value = match *self {
-            NetState::Forced(cur) => Self::join(cur, st),
-            _ => st
-        };
-        *self = NetState::Forced(value);
     }
     /// Joins a driver's value into this net (if this net's value isn't forced).
     fn drive(&mut self, st: BitState) {
-        if st == BitState::Imped { return; }
-        *self = match *self {
-            NetState::Undriven => NetState::Driven(st),
-            NetState::Driven(cur) | NetState::Short(cur) => NetState::Short(Self::join(cur, st)),
-            forced @ NetState::Forced(_) => forced
-        };
+        let (nv, short) = Self::join(self.value, st);
+        self.value = nv;
+        self.short |= short;
     }
 }
 
