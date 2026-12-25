@@ -131,7 +131,7 @@ impl Splitter {
 }
 impl PhysicalComponent for Splitter {
     fn init_engine(&self) -> Option<func::ComponentFn> {
-        Some(func::Splitter::new(self.bitsize.get()).into())
+        Some(func::Splitter::new_asc(self.bitsize.get()).into())
     }
 
     fn component_name(&self) -> &'static str {

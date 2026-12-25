@@ -501,7 +501,7 @@ mod tests {
 
         let nodes: [_; 9] = std::array::from_fn(|_| circuit.add_value_node());
         let [joined_node, split_nodes @ ..] = nodes;
-        let splitter = circuit.add_function_node(func::Splitter::new(8));
+        let splitter = circuit.add_function_node(func::Splitter::new_asc(8));
         circuit.connect_all(splitter, &nodes);
 
         // joined -> split
@@ -549,7 +549,7 @@ mod tests {
         let (joined_g, joined) = circuit.add_input(bitarr![0, 0]);
         let (split0_g, split0) = circuit.add_input(bitarr![1]);
         let split1 = circuit.add_value_node();
-        let splitter = circuit.add_function_node(func::Splitter::new(2));
+        let splitter = circuit.add_function_node(func::Splitter::new_asc(2));
         circuit.connect_all(splitter, &[joined, split0, split1]);
         circuit.propagate();
 
@@ -586,8 +586,8 @@ mod tests {
         let (joined_g, joined) = circuit.add_input(BitArray::from_iter([BitState::High, BitState::Low]));
         let split = [circuit.add_value_node(), circuit.add_value_node()];
         let splitters = [
-            circuit.add_function_node(func::Splitter::new(2)),
-            circuit.add_function_node(func::Splitter::new(2)),
+            circuit.add_function_node(func::Splitter::new_asc(2)),
+            circuit.add_function_node(func::Splitter::new_asc(2)),
         ];
         for s in splitters {
             circuit.connect_all(s, &[joined, split[0], split[1]]);
@@ -612,8 +612,8 @@ mod tests {
         let (inp_g, inp) = circuit.add_input(input);
         let (out_g, out) = circuit.add_output(4);
         let mid: [_; 4] = std::array::from_fn(|_| circuit.add_value_node());
-        let split = circuit.add_function_node(func::Splitter::new(4));
-        let rejoin = circuit.add_function_node(func::Splitter::new(4));
+        let split = circuit.add_function_node(func::Splitter::new_asc(4));
+        let rejoin = circuit.add_function_node(func::Splitter::new_asc(4));
         circuit.connect_all(split, &[inp, mid[0], mid[1], mid[2], mid[3]]);
         circuit.connect_all(rejoin, &[out, mid[3], mid[2], mid[1], mid[0]]);
         circuit.propagate();
@@ -645,8 +645,8 @@ mod tests {
             circuit.add_input(bitarr![1]),
         ];
         let [lo_splitter, hi_splitter] = [
-            circuit.add_function_node(func::Splitter::new(4)),
-            circuit.add_function_node(func::Splitter::new(4)),
+            circuit.add_function_node(func::Splitter::new_asc(4)),
+            circuit.add_function_node(func::Splitter::new_asc(4)),
         ];
         circuit.connect_all(lo_splitter, &[joined, lo0, lo1]);
         circuit.connect_one(joined, FunctionPort { gate: hi_splitter, index: 0 });
