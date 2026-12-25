@@ -5,7 +5,7 @@
 //! - [`ValueState`]: The state of a value node (wire)
 //! - [`FunctionState`]: The state of a function node
 
-use std::collections::{hash_map, HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque, hash_map};
 use std::ops::{Index, IndexMut};
 
 use slotmap::{SecondaryMap, SparseSecondaryMap};
@@ -268,39 +268,40 @@ impl CircuitState {
         // `offsets` goes from a ValueKey to where the bits of that
         // ValueKey will start in the Union-Find array.
         let mut offsets = HashMap::from([(start, 0)]);
-        let mut nodes = vec![start];
         let mut gates = HashSet::new();
         let mut n_bits = graph[start].bitsize.map_or(0, usize::from);
-        let mut i = 0;
-        while let Some(&node) = nodes.get(i) {
-            i += 1;
-            for p in &graph[node].links {
-                if !graph.is_passive(*p) || !gates.insert(p.gate) { continue; }
-
-                for (props, link) in graph[p.gate].port_iter() {
-                    if props.ty != PortType::Passive { continue; }
-                    // Value nodes with mismatched bitsizes aren't part of a net.
-                    let Some((m, bitsize)) = link.and_then(|m| Some((m, graph[m].bitsize?))) else { continue };
-                    if let hash_map::Entry::Vacant(e) = offsets.entry(m) {
-                        e.insert(n_bits);
-                        n_bits += usize::from(bitsize);
-                        nodes.push(m);
+        {
+            // BFS
+            let mut nodes = VecDeque::from([start]);
+            while let Some(node) = nodes.pop_front() {
+                for p in &graph[node].links {
+                    if !graph.is_passive(*p) || !gates.insert(p.gate) { continue; }
+    
+                    for (props, link) in graph[p.gate].port_iter() {
+                        if props.ty != PortType::Passive { continue; }
+                        // Value nodes with mismatched bitsizes aren't part of a net.
+                        let Some((m, bitsize)) = link.and_then(|m| Some((m, graph[m].bitsize?))) else { continue };
+                        if let hash_map::Entry::Vacant(e) = offsets.entry(m) {
+                            e.insert(n_bits);
+                            n_bits += usize::from(bitsize);
+                            nodes.push_back(m);
+                        }
                     }
                 }
             }
         }
-        resolved.extend(nodes.iter().copied());
+        resolved.extend(offsets.keys().copied());
 
         // Group the bits which passive components connect into nets
         let mut nets = UnionFind::new(n_bits);
-        for &gate in &gates {
+        for gate in gates {
             let bit_index = |PortBit { index, bit }: PortBit| {
                 graph[gate].links[index]
                     .and_then(|n| offsets.get(&n))
                     .map(|&offset| offset + usize::from(bit))
             };
             for (a, b) in graph[gate].func.passive_links() {
-                if let (Some(a), Some(b)) = (bit_index(a), bit_index(b)) {
+                if let Some((a, b)) = Option::zip(bit_index(a), bit_index(b)) {
                     nets.union(a, b);
                 }
             }
@@ -310,7 +311,7 @@ impl CircuitState {
         // Resolve each net's value (forcing then normal driving)
         // root --> value
         let mut net_states = vec![NetState::default(); n_bits];
-        for &node in &nodes {
+        for &node in offsets.keys() {
             let ps = batch.get(node).copied().unwrap_or_default();
             let value = self.get_node_value(node);
 
@@ -321,7 +322,7 @@ impl CircuitState {
                 }
             }
         }
-        for &node in &nodes {
+        for &node in offsets.keys() {
             let drivers = graph[node].links.iter()
                 .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
                 .map(|&p| self.get_port_value(p));
@@ -334,7 +335,7 @@ impl CircuitState {
 
         // Update each value node from its nets
         let mut updated = vec![];
-        for &node in &nodes {
+        for &node in offsets.keys() {
             self[node].clear_issues();
 
             let ps = batch.get(node).copied().unwrap_or(PropagationState {
