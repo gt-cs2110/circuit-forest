@@ -137,18 +137,16 @@ impl CircuitState {
 
             // 1. Update value state (+ travel through passive ports) at start of iteration.
             //     Save functions to awaken in the second pass.
-            let batch = std::mem::take(&mut self.transient.values);
-            let mut net_resolved = HashSet::new();
-            for (node, &ps) in batch.iter() {
-                if net_resolved.contains(&node) { continue; }
-                
+            let mut batch = std::mem::take(&mut self.transient.values);
+            while let Some((node, &ps)) = batch.iter().next() {
                 let updated = match graph[node].bitsize.is_some() && graph.has_passive_link(node) {
-                    true => self.resolve_net(graph, node, &batch, &mut net_resolved),
+                    true => self.resolve_net(graph, node, &mut batch),
                     false => match self.resolve_value(graph, node, ps) {
                         true => vec![node],
                         false => vec![]
                     }
                 };
+                batch.remove(node);
 
                 for node in updated {
                     self.transient.functions.extend({
@@ -260,8 +258,7 @@ impl CircuitState {
         &mut self,
         graph: &CircuitGraph,
         start: ValueKey,
-        batch: &SparseSecondaryMap<ValueKey, PropagationState>,
-        resolved: &mut HashSet<ValueKey>
+        batch: &mut SparseSecondaryMap<ValueKey, PropagationState>,
     ) -> Vec<ValueKey> {
         // Find all value nodes connected through passive ports,
         // assigning each bit of each value node an index which will be used in Union-Find.
@@ -290,7 +287,6 @@ impl CircuitState {
                 }
             }
         }
-        resolved.extend(offsets.keys().copied());
 
         // Group the bits which passive components connect into nets
         let mut nets = UnionFind::new(n_bits);
@@ -362,6 +358,9 @@ impl CircuitState {
                 updated.push(node);
             }
         }
+
+        // Remove the nodes we've already evaluated as a part of this netting process.
+        batch.retain(|n, _| !offsets.contains_key(&n));
         updated
     }
 }
