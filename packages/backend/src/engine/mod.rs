@@ -495,16 +495,17 @@ mod tests {
     }
 
     #[test]
-    fn splitter() {
+    fn splitter_drive_joined() {
         let mut forest = CircuitForest::new();
         let mut circuit = forest.new_circuit();
-
-        let nodes: [_; 9] = std::array::from_fn(|_| circuit.add_value_node());
-        let [joined_node, split_nodes @ ..] = nodes;
         let splitter = circuit.add_function_node(func::Splitter::new_asc(8));
-        circuit.connect_all(splitter, &nodes);
 
-        // joined -> split
+        let (joined_gate, joined_node) = circuit.add_input(bitarr![Z; 8]);
+        let split_nodes: [_; 8] = std::array::from_fn(|_| circuit.add_value_node());
+        circuit.connect_all(splitter, &{
+            std::iter::chain([joined_node], split_nodes).collect::<Vec<_>>()
+        });
+
         let inputs = [
             BitState::Low,
             BitState::High,
@@ -517,11 +518,26 @@ mod tests {
         ];
         let joined = BitArray::from_iter(inputs);
         let split = inputs.map(|st| BitArray::from_iter([st]));
-        assert!(circuit.replace_value(joined_node, joined).is_ok());
-        circuit.run(&[nodes[0]]);
+        assert!(circuit.set_input(joined_gate, joined).is_ok());
+        circuit.run(&[joined_node]);
         assert_eq!(split_nodes.map(|n| circuit.state().get_node_value(n)), split);
+    }
 
-        // split -> joined
+    #[test]
+    fn splitter_drive_split() {
+        let mut forest = CircuitForest::new();
+        let mut circuit = forest.new_circuit();
+        let splitter = circuit.add_function_node(func::Splitter::new_asc(8));
+
+        let joined_node = circuit.add_value_node();
+        let (split_gates, split_nodes): (Vec<_>, Vec<_>) = {
+            std::iter::repeat_with(|| circuit.add_input(bitarr![Z]))
+                .take(8)
+                .collect()
+        };
+        circuit.connect_all(splitter, &{
+            std::iter::chain([joined_node], split_nodes.iter().copied()).collect::<Vec<_>>()
+        });
         let inputs = [
             BitState::Unk,
             BitState::Imped,
@@ -534,8 +550,8 @@ mod tests {
         ];
         let joined = BitArray::from_iter(inputs);
         let split = inputs.map(|st| BitArray::from_iter([st]));
-        for (n, a) in std::iter::zip(split_nodes, split) {
-            assert!(circuit.replace_value(n, a).is_ok());
+        for (g, a) in std::iter::zip(split_gates, split) {
+            assert!(circuit.set_input(g, a).is_ok());
         }
         circuit.run(&split_nodes);
         assert_eq!(circuit.state().get_node_value(joined_node), joined);
