@@ -260,13 +260,17 @@ impl CircuitState {
         start: ValueKey,
         batch: &mut SparseSecondaryMap<ValueKey, PropagationState>,
     ) -> Vec<ValueKey> {
+        fn get_bs(bitsize: Option<u8>) -> usize {
+            bitsize.map_or(0, usize::from)
+        }
+
         // Find all value nodes connected through passive ports,
         // assigning each bit of each value node an index which will be used in Union-Find.
         // `offsets` goes from a ValueKey to where the bits of that
         // ValueKey will start in the Union-Find array.
         let mut offsets = HashMap::from([(start, 0)]);
         let mut gates = HashSet::new();
-        let mut n_bits = graph[start].bitsize.map_or(0, usize::from);
+        let mut n_bits = get_bs(graph[start].bitsize);
         {
             // BFS
             let mut nodes = VecDeque::from([start]);
@@ -275,10 +279,12 @@ impl CircuitState {
                     if !graph.is_passive(*p) || !gates.insert(p.gate) { continue; }
     
                     for (props, link) in graph[p.gate].port_iter() {
-                        if props.ty != PortType::Passive { continue; }
-                        // Value nodes with mismatched bitsizes aren't part of a net.
-                        let Some((m, bitsize)) = link.and_then(|m| Some((m, graph[m].bitsize?))) else { continue };
-                        if let hash_map::Entry::Vacant(e) = offsets.entry(m) {
+                        if props.ty == PortType::Passive
+                            && let Some(m) = link
+                            // Value nodes with mismatched bitsizes aren't part of a net.
+                            && let Some(bitsize) = graph[m].bitsize
+                            && let hash_map::Entry::Vacant(e) = offsets.entry(m)
+                        {
                             e.insert(n_bits);
                             n_bits += usize::from(bitsize);
                             nodes.push_back(m);
@@ -291,7 +297,7 @@ impl CircuitState {
         // Group the bits which passive components connect into nets
         let mut nets = UnionFind::new(n_bits);
         for gate in gates {
-            let bit_index = |PortBit { index, bit }: PortBit| {
+            let bit_index = |PortBit { index, bit }| {
                 graph[gate].links[index]
                     .and_then(|n| offsets.get(&n))
                     .map(|&offset| offset + usize::from(bit))
@@ -315,8 +321,8 @@ impl CircuitState {
             let value = self.get_node_value(node);
 
             let mut drive = |value| {
-                for (b, st) in std::iter::zip(offsets[&node].., value) {
-                    net_states[roots[b]].drive(st);
+                for (&b, st) in std::iter::zip(&roots[offsets[&node]..], value) {
+                    net_states[b].drive(st);
                 }
             };
             match should_recalc {
@@ -331,33 +337,32 @@ impl CircuitState {
         }
 
         // Update each value node from its nets
-        let mut updated = vec![];
-        for &node in offsets.keys() {
-            self[node].clear_issues();
-
-            let ps = PropagationState {
-                recalculate: should_recalc,
-                force_pass: batch.get(node).is_some_and(|ps| ps.force_pass),
-            };
-            let (m_new_value, changed) = ps.run_update(self[node].value, || {
-                let bits = offsets[&node]..offsets[&node] + graph[node].bitsize.map_or(0, usize::from);
-                let result: BitArray = bits.clone()
-                    .map(|b| net_states[roots[b]].value)
-                    .collect();
-                if bits.into_iter().any(|b| net_states[roots[b]].short) {
-                    self[node].add_issue(ValueIssue::ShortCircuit);
+        let updated = offsets.keys()
+            .copied()
+            .filter(|&node| {
+                self[node].clear_issues();
+        
+                let ps = PropagationState {
+                    recalculate: should_recalc,
+                    force_pass: batch.get(node).is_some_and(|ps| ps.force_pass),
+                };
+                let (m_new_value, changed) = ps.run_update(self[node].value, || {
+                    let root_slice = &roots[offsets[&node]..offsets[&node] + get_bs(graph[node].bitsize)];
+                    
+                    let result: BitArray = root_slice.iter().map(|&b| net_states[b].value).collect();
+                    if root_slice.iter().any(|&b| net_states[b].short) {
+                        self[node].add_issue(ValueIssue::ShortCircuit);
+                    }
+        
+                    result
+                });
+                if let Some(nv) = m_new_value {
+                    self[node].value = nv;
                 }
 
-                result
-            });
-
-            if let Some(nv) = m_new_value {
-                self[node].value = nv;
-            }
-            if changed {
-                updated.push(node);
-            }
-        }
+                changed
+            })
+            .collect();
 
         // Remove the nodes we've already evaluated as a part of this netting process.
         batch.retain(|n, _| !offsets.contains_key(&n));
