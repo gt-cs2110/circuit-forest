@@ -1,3 +1,8 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::fmt::Debug;
+use std::hash::Hash;
+
 use rand::rngs::SmallRng;
 use rand::{Rng, RngExt, SeedableRng};
 use slotmap::{SlotMap, new_key_type};
@@ -46,15 +51,34 @@ impl ImplicitTreap {
     pub fn new() -> Self {
         Self::default()
     }
-    /// Finds the root of the tree linked to the specified node.
-    pub fn find_root(&self, mut k: ITKey) -> ITKey {
+
+    fn find_root_and_index(&self, mut k: ITKey) -> (ITKey, usize) {
+        // The index is the number of nodes left of this node.
+        // Everything on the left subtree is left of this node.
+        let mut index = self.size_of(self.arena[k].children[L]);
         loop {
             match self.arena[k].parent {
-                Some(p) => k = p,
-                None => return k,
+                Some(p) => {
+                    // If our current was the right child,
+                    // everything on the left child and the parent is smaller.
+                    if self.arena[p].children[R] == Some(k) {
+                        index += self.size_of(self.arena[p].children[L]) + 1;
+                    }
+                    k = p;
+                }
+                None => return (k, index),
             }
         }
     }
+    /// Finds the root of the tree linked to the specified node.
+    pub fn find_root(&self, k: ITKey) -> ITKey {
+        self.find_root_and_index(k).0
+    }
+    /// Checks whether the two keys are in the same tree (are connected).
+    pub fn connected(&self, k0: ITKey, k1: ITKey) -> bool {
+        self.find_root(k0) == self.find_root(k1)
+    }
+
     /// Constructs a new tree with a single node and returns the key to the node.
     pub fn make_tree(&mut self) -> ITKey {
         self.arena.insert(ITNode {
@@ -73,18 +97,21 @@ impl ImplicitTreap {
 
         self.merge(r, n)
     }
-    /// Pops the node at the end of the tree which the `target` key belongs to,
-    /// and returns the key that was formerly associated with the node.
+    /// Removes the node at the start of the tree which the `target` key belongs to,
+    /// returning the key that was formerly associated with the node.
     ///
-    /// Note that this mustn't be used to index back into the tree,
-    /// as the index is no longer valid.
-    pub fn pop(&mut self, target: ITKey) -> ITKey {
-        let r = self.find_root(target);
-        let index = self.arena[r].size - 1;
+    /// Note that the key of the removed node should not be used to index back into this struct,
+    ///     as the index is no longer valid and is not associated with any node.
+    pub fn shift(&mut self, target: ITKey) -> ITKey {
+        let removed = match self.is_singleton(target) {
+            true => target,
+            false => {
+                self.split(target, 1)
+                    .expect("Tree has at least two elements, and therefore should've been able to be successfully split").0
+            }
+        };
 
-        let (_, removed) = self
-            .split(r, index)
-            .expect("Should have removed one element from target tree");
+        self.arena.remove(removed);
         removed
     }
 
@@ -92,6 +119,10 @@ impl ImplicitTreap {
     /// (i.e., the node and all of its descendants), or 0 if None.
     fn size_of(&self, m_root: Option<ITKey>) -> usize {
         m_root.map_or(0, |k| self.arena[k].size)
+    }
+    /// Checks whether the node has no parents or children.
+    fn is_singleton(&self, p: ITKey) -> bool {
+        self.arena[p].parent.is_none() && self.arena[p].size == 1
     }
     /// Repairs the size of the node `p` after its children were updated.
     fn fix_family_size(&mut self, p: ITKey) {
@@ -108,7 +139,7 @@ impl ImplicitTreap {
     /// This is similar to `slice::split_at`, in that
     /// - the left tree consists of all nodes in `tree[0..index]`, and
     /// - the right tree consists of all nodes in `tree[index..]`.
-    fn split(&mut self, target: ITKey, index: usize) -> Option<(ITKey, ITKey)> {
+    pub fn split(&mut self, target: ITKey, index: usize) -> Option<(ITKey, ITKey)> {
         fn split_rec(
             this: &mut ImplicitTreap,
             mk: Option<ITKey>,
@@ -158,12 +189,27 @@ impl ImplicitTreap {
 
         l.zip(r)
     }
+    /// Splits the tree which the target belongs to along the target itself,
+    /// splitting the tree into:
+    /// - every node left of the target, and
+    /// - the target and every node to the right of it.
+    ///
+    /// This returns the left and right trees.
+    /// The right tree must necessarily always exist, since it will contain the target,
+    /// but the left tree may be empty and nonexistent.
+    fn split_on(&mut self, target: ITKey) -> (Option<ITKey>, ITKey) {
+        let (root, i) = self.find_root_and_index(target);
+        match self.split(root, i) {
+            Some((l, r)) => (Some(l), r),
+            None => (None, root),
+        }
+    }
 
     /// Merges the two trees associated with the keys,
     /// returning the root key of the new tree that generates as a result.
     ///
     /// This concatenates the two trees sequentially.
-    fn merge(&mut self, t0: ITKey, t1: ITKey) -> ITKey {
+    pub fn merge(&mut self, t0: ITKey, t1: ITKey) -> ITKey {
         fn merge_rec(this: &mut ImplicitTreap, mk0: Option<ITKey>, mk1: Option<ITKey>) -> ITKey {
             match (mk0, mk1) {
                 (None, None) => {
@@ -196,6 +242,26 @@ impl ImplicitTreap {
 
         merge_rec(self, Some(self.find_root(t0)), Some(self.find_root(t1)))
     }
+
+    /// Removes the first `n` elements from the tree of the associated key and appends them to the end.
+    ///
+    /// This returns the new root of the tree.
+    fn rotate(&mut self, target: ITKey, n: usize) -> ITKey {
+        match self.split(target, n) {
+            Some((l, r)) => self.merge(r, l),
+            _ => self.find_root(target),
+        }
+    }
+    /// Rotates the target to the start of its tree.
+    fn rotate_first(&mut self, target: ITKey) -> ITKey {
+        let (r, n) = self.find_root_and_index(target);
+        self.rotate(r, n)
+    }
+    /// Rotates the target to the end of its tree.
+    fn rotate_last(&mut self, target: ITKey) -> ITKey {
+        let (r, n) = self.find_root_and_index(target);
+        self.rotate(r, n + 1)
+    }
 }
 impl<R: SeedableRng + Rng> Default for ImplicitTreap<R> {
     fn default() -> Self {
@@ -207,27 +273,80 @@ impl<R> std::fmt::Debug for ImplicitTreap<R> {
         DebugMap(&self.arena).fmt(f)
     }
 }
-type Node = ();
-type Edge = ();
-struct EulerTourTree;
-impl EulerTourTree {
-    fn reroot_first(&mut self, n: Node) {
-        todo!()
-    }
-    fn reroot_last(&mut self, n: Node) {
-        todo!()
+
+struct EulerTourTree<N> {
+    treap: ImplicitTreap,
+    link: HashMap<(N, N), ITKey>,
+}
+impl<N: Hash + Eq + Copy + Debug> EulerTourTree<N> {
+    fn new() -> Self {
+        Self {
+            treap: Default::default(),
+            link: Default::default(),
+        }
     }
 
-    fn add_edge(&mut self, p: Node, q: Node) {
-        self.reroot_first(p);
-        self.reroot_last(q);
-
-        // self.insert(p, e);
-        // self.merge(p, q);
-        // self.insert(p, er);
+    fn connected(&mut self, p: N, q: N) -> bool {
+        self.link
+            .get(&(p, p))
+            .zip(self.link.get(&(q, q)))
+            .is_some_and(|(&pk, &qk)| self.treap.connected(pk, qk))
     }
-    fn remove_edge(&mut self, p: Node, q: Node) {
-        todo!()
+    fn get_or_insert_node(&mut self, n: N) -> ITKey {
+        match self.link.entry((n, n)) {
+            Entry::Occupied(e) => *e.get(),
+            Entry::Vacant(e) => *e.insert(self.treap.make_tree()),
+        }
+    }
+    fn insert_edge(&mut self, p: N, q: N) {
+        assert_ne!(p, q, "cannot insert edge between same nodes");
+        // Edge already exists.
+        if self.link.contains_key(&(p, q)) {
+            return;
+        }
+
+        let pk = self.get_or_insert_node(p);
+        let qk = self.get_or_insert_node(q);
+        // These must be originally disconnected, otherwise the edge cannot be added to the ETT
+        //     (as the graph would cease to be a forest).
+        if !self.treap.connected(pk, qk) {
+            let pr = self.treap.rotate_first(pk);
+            let qr = self.treap.rotate_last(qk);
+
+            self.link.insert((p, q), self.treap.push(pr));
+            self.link.insert((q, p), self.treap.push(qr));
+            self.treap.merge(pr, qr);
+        }
+    }
+    fn remove_edge(&mut self, p: N, q: N) {
+        assert_ne!(p, q, "cannot remove edge between same nodes");
+        let Some(ek0) = self.link.remove(&(p, q)) else {
+            return;
+        };
+        let ek1 = self
+            .link
+            .remove(&(q, p))
+            .expect("both directions should have associated keys");
+
+        self.treap.rotate_first(ek0);
+        let popped = self.treap.shift(ek0);
+        debug_assert_eq!(
+            popped,
+            ek0,
+            "Treap node associated with {:?} should have been removed",
+            (p, q)
+        );
+
+        let (_, ek1r) = self.treap.split_on(ek1);
+        let popped = self.treap.shift(ek1r);
+        debug_assert_eq!(
+            popped,
+            ek1,
+            "Treap node associated with {:?} should have been removed",
+            (q, p)
+        );
+
+        // FIXME: Check excess singleton nodes?
     }
 }
 
