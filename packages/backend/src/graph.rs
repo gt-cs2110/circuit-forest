@@ -1,11 +1,11 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
 use rand::rngs::SmallRng;
 use rand::{Rng, RngExt, SeedableRng};
-use slotmap::{SlotMap, new_key_type};
+use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 
 use crate::engine::debug::DebugMap;
 
@@ -115,22 +115,26 @@ impl ImplicitTreap {
 
         self.merge(r, n)
     }
+    fn shift_raw(&mut self, target: ITKey) -> (ITKey, Option<ITKey>) {
+        let pair @ (removed, _) = match self.is_singleton(target) {
+            true => (target, None),
+            false => {
+                let (removed, rest) = self.split(target, 1)
+                    .expect("Tree has at least two elements, and therefore should've been able to be successfully split");
+                (removed, Some(rest))
+            }
+        };
+
+        self.arena.remove(removed);
+        pair
+    }
     /// Removes the node at the start of the tree which the `target` key belongs to,
     /// returning the key that was formerly associated with the node.
     ///
     /// Note that the key of the removed node should not be used to index back into this struct,
     ///     as the index is no longer valid and is not associated with any node.
     pub fn shift(&mut self, target: ITKey) -> ITKey {
-        let removed = match self.is_singleton(target) {
-            true => target,
-            false => {
-                self.split(target, 1)
-                    .expect("Tree has at least two elements, and therefore should've been able to be successfully split").0
-            }
-        };
-
-        self.arena.remove(removed);
-        removed
+        self.shift_raw(target).0
     }
 
     /// Returns the size of the subtree associated with the key
@@ -292,16 +296,21 @@ impl<R> std::fmt::Debug for ImplicitTreap<R> {
     }
 }
 
-struct EulerTourTree<N> {
+trait AggHandle {
+    type Agg;
+    fn create(&mut self) -> Self::Agg;
+    fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg;
+    fn split(&mut self, a: Self::Agg) -> (Self::Agg, Self::Agg);
+    fn delete(&mut self, a: Self::Agg);
+}
+struct EulerTourTree<N, A> {
     treap: ImplicitTreap,
     link: HashMap<(N, N), ITKey>,
+    agg: SparseSecondaryMap<ITKey /* root */, A>,
 }
-impl<N: Hash + Eq + Copy + Debug> EulerTourTree<N> {
+impl<N: Hash + Eq + Copy + Debug, A> EulerTourTree<N, A> {
     fn new() -> Self {
-        Self {
-            treap: Default::default(),
-            link: Default::default(),
-        }
+        Self::default()
     }
 
     fn connected(&mut self, p: N, q: N) -> bool {
@@ -310,61 +319,193 @@ impl<N: Hash + Eq + Copy + Debug> EulerTourTree<N> {
             .zip(self.link.get(&(q, q)))
             .is_some_and(|(&pk, &qk)| self.treap.connected(pk, qk))
     }
-    fn get_or_insert_node(&mut self, n: N) -> ITKey {
+    fn upsert_node_raw(&mut self, n: N) -> ITKey {
         match self.link.entry((n, n)) {
             Entry::Occupied(e) => *e.get(),
             Entry::Vacant(e) => *e.insert(self.treap.make_tree()),
         }
     }
-    fn insert_edge(&mut self, p: N, q: N) {
+
+    fn insert_edge_raw(&mut self, p: N, pk: ITKey, q: N, qk: ITKey) -> ITKey {
+        let pr = self.treap.rotate_first(pk);
+        let qr = self.treap.rotate_last(qk);
+
+        self.link.insert((p, q), self.treap.push(pr));
+        self.link.insert((q, p), self.treap.push(qr));
+        self.treap.merge(pr, qr)
+    }
+    fn insert_edge(&mut self, p: N, q: N, handle: &mut impl AggHandle<Agg = A>) {
         assert_ne!(p, q, "cannot insert edge between same nodes");
         // Edge already exists.
         if self.link.contains_key(&(p, q)) {
             return;
         }
 
-        let pk = self.get_or_insert_node(p);
-        let qk = self.get_or_insert_node(q);
+        let pk = self.upsert_node_raw(p);
+        let qk = self.upsert_node_raw(q);
         // These must be originally disconnected, otherwise the edge cannot be added to the ETT
         //     (as the graph would cease to be a forest).
         if !self.treap.connected(pk, qk) {
-            let pr = self.treap.rotate_first(pk);
-            let qr = self.treap.rotate_last(qk);
+            // Remove current root aggregates for later:
+            let pa = self.agg.remove(self.treap.find_root(pk));
+            let qa = self.agg.remove(self.treap.find_root(qk));
+            //
 
-            self.link.insert((p, q), self.treap.push(pr));
-            self.link.insert((q, p), self.treap.push(qr));
-            self.treap.merge(pr, qr);
+            let nr = self.insert_edge_raw(p, pk, q, qk);
+
+            // Handle aggregates:
+            self.agg.insert(
+                nr,
+                match (pa, qa) {
+                    (None, None) => handle.create(),
+                    (None, Some(a)) | (Some(a), None) => a,
+                    (Some(l), Some(r)) => handle.merge(l, r),
+                },
+            );
         }
     }
-    fn remove_edge(&mut self, p: N, q: N) {
+    fn remove_edge<'h, H>(
+        &'h mut self,
+        p: N,
+        q: N,
+        handle: &'h mut H,
+    ) -> Option<RemoveHandle<'h, N, A, H>>
+    where
+        H: AggHandle<Agg = A>,
+    {
         assert_ne!(p, q, "cannot remove edge between same nodes");
-        let Some(ek0) = self.link.remove(&(p, q)) else {
-            return;
-        };
-        let ek1 = self
+
+        let e0 = self.link.remove(&(p, q))?;
+        let e1 = self
             .link
             .remove(&(q, p))
             .expect("both directions should have associated keys");
+        let agg = self
+            .agg
+            .remove(self.treap.find_root(e0))
+            .expect("root should have had an aggregate");
 
-        self.treap.rotate_first(ek0);
-        let popped = self.treap.shift(ek0);
+        self.treap.rotate_first(e0);
+        let popped = self.treap.shift(e0);
         debug_assert_eq!(
             popped,
-            ek0,
+            e0,
             "Treap node associated with {:?} should have been removed",
             (p, q)
         );
 
-        let (_, ek1r) = self.treap.split_on(ek1);
-        let popped = self.treap.shift(ek1r);
+        let (_, r1) = self.treap.split_on(e1);
+        let popped = self.treap.shift(r1);
         debug_assert_eq!(
             popped,
-            ek1,
+            e1,
             "Treap node associated with {:?} should have been removed",
             (q, p)
         );
 
-        // FIXME: Check excess singleton nodes?
+        Some(RemoveHandle {
+            ett: self,
+            handle,
+            agg: Some(agg),
+            edge: [p, q],
+        })
+    }
+
+    fn get_root(&self, p: N) -> Option<ITKey> {
+        let &pk = self.link.get(&(p, p))?;
+        let root = self.treap.find_root(pk);
+        Some(root)
+    }
+    fn get_agg(&self, p: N) -> Option<&A> {
+        self.agg.get(self.get_root(p)?)
+    }
+    fn get_agg_mut(&mut self, p: N) -> Option<&mut A> {
+        self.agg.get_mut(self.get_root(p)?)
+    }
+}
+impl<N: Hash + Eq + Copy + Debug, A> Default for EulerTourTree<N, A> {
+    fn default() -> Self {
+        Self { treap: Default::default(), link: Default::default(), agg: Default::default() }
+    }
+}
+
+struct RemoveHandle<'h, N, A, Handle>
+where
+    N: Hash + Eq + Copy + Debug,
+    Handle: AggHandle<Agg = A>,
+{
+    ett: &'h mut EulerTourTree<N, A>,
+    handle: &'h mut Handle,
+    agg: Option<A>,
+    edge: [N; 2],
+}
+impl<'h, N, A, Handle> RemoveHandle<'h, N, A, Handle>
+where
+    N: Hash + Eq + Copy + Debug,
+    Handle: AggHandle<Agg = A>,
+{
+    fn split_inner(&mut self) {
+        // Remove excess singleton nodes and determine what the trees are presently:
+        let rem_roots = self.edge.map(|n| {
+            let k = self.ett.link[&(n, n)];
+            match self.ett.treap.is_singleton(k) {
+                // Remove excess singleton nodes:
+                true => {
+                    self.ett.link.remove(&(n, n));
+                    self.ett.treap.shift_raw(k).1
+                }
+                // Tree still exists:
+                false => Some(self.ett.treap.find_root(k)),
+            }
+        });
+
+        let agg = self.agg.take().expect("aggregate to exist");
+        match rem_roots {
+            [None, None] => self.handle.delete(agg),
+            [None, Some(n)] | [Some(n), None] => {
+                self.ett.agg.insert(n, agg);
+            }
+            [Some(l), Some(r)] => {
+                let (la, ra) = self.handle.split(agg);
+                self.ett.agg.insert(l, la);
+                self.ett.agg.insert(r, ra);
+            }
+        }
+    }
+
+    pub fn split(mut self) {
+        self.split_inner();
+    }
+    pub fn replace(mut self, p: N, q: N) -> Result<(), Self> {
+        let old_roots = self
+            .edge
+            .map(|n| self.ett.treap.find_root(self.ett.link[&(n, n)]));
+
+        let pk = self.ett.link[&(p, p)];
+        let qk = self.ett.link[&(q, q)];
+        let pr = self.ett.treap.find_root(pk);
+        let qr = self.ett.treap.find_root(qk);
+        match old_roots == [pr, qr] || old_roots == [qr, pr] {
+            true => {
+                let nr = self.ett.insert_edge_raw(p, pk, q, qk);
+                let agg = self.agg.take().expect("aggregate to exist");
+                self.ett.agg.insert(nr, agg);
+                Ok(())
+            }
+            false => Err(self),
+        }
+    }
+}
+impl<'h, N, A, Handle> Drop for RemoveHandle<'h, N, A, Handle>
+where
+    N: Hash + Eq + Copy + Debug,
+    Handle: AggHandle<Agg = A>,
+{
+    fn drop(&mut self) {
+        // If handle hasn't been used, default to split:
+        if self.agg.is_some() {
+            self.split_inner();
+        }
     }
 }
 
