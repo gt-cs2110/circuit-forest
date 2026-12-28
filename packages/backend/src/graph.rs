@@ -1,11 +1,11 @@
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
 use rand::rngs::SmallRng;
 use rand::{Rng, RngExt, SeedableRng};
-use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
+use slotmap::{Key, SlotMap, SparseSecondaryMap, new_key_type};
 
 use crate::engine::debug::DebugMap;
 
@@ -303,24 +303,81 @@ trait AggHandle {
     fn split(&mut self, a: Self::Agg) -> (Self::Agg, Self::Agg);
     fn delete(&mut self, a: Self::Agg);
 }
-struct EulerTourTree<N, A> {
+
+struct BiMap<L: Hash + Eq + Copy, R: Key> {
+    left: HashMap<L, R>,
+    right: SparseSecondaryMap<R, L>,
+}
+impl<L: Hash + Eq + Copy, R: Key> BiMap<L, R> {
+    fn new() -> Self {
+        Self::default()
+    }
+    fn get_left(&self, k: L) -> Option<R> {
+        self.left.get(&k).copied()
+    }
+    fn get_right(&self, k: R) -> Option<L> {
+        self.right.get(k).copied()
+    }
+
+    fn insert(&mut self, k: L, v: R) {
+        self.remove_left(k);
+        self.remove_right(v);
+        self.left.insert(k, v);
+        self.right.insert(v, k);
+    }
+    fn remove_left(&mut self, k: L) -> Option<R> {
+        let r = self.left.remove(&k)?;
+        let ml = self.right.remove(r);
+        assert!(ml == Some(k));
+        Some(r)
+    }
+    fn remove_right(&mut self, v: R) -> Option<L> {
+        let l = self.right.remove(v)?;
+        let mr = self.left.remove(&l);
+        assert!(mr == Some(v));
+        Some(l)
+    }
+
+    fn entry_left(&mut self, k: L) -> Entry<'_, L, R> {
+        self.left.entry(k)
+    }
+    fn contains_left(&self, k: L) -> bool {
+        self.left.contains_key(&k)
+    }
+}
+impl<L: Hash + Eq + Copy, R: Key> Default for BiMap<L, R> {
+    fn default() -> Self {
+        Self {
+            left: Default::default(),
+            right: Default::default(),
+        }
+    }
+}
+impl<L: Hash + Eq + Copy, R: Key> std::ops::Index<L> for BiMap<L, R> {
+    type Output = R;
+
+    fn index(&self, index: L) -> &Self::Output {
+        &self.left[&index]
+    }
+}
+struct EulerTourTree<N: Hash + Eq + Copy, A> {
     treap: ImplicitTreap,
-    link: HashMap<(N, N), ITKey>,
+    link: BiMap<(N, N), ITKey>,
     agg: SparseSecondaryMap<ITKey /* root */, A>,
 }
-impl<N: Hash + Eq + Copy + Debug, A> EulerTourTree<N, A> {
+impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     fn new() -> Self {
         Self::default()
     }
 
     fn connected(&mut self, p: N, q: N) -> bool {
         self.link
-            .get(&(p, p))
-            .zip(self.link.get(&(q, q)))
-            .is_some_and(|(&pk, &qk)| self.treap.connected(pk, qk))
+            .get_left((p, p))
+            .zip(self.link.get_left((q, q)))
+            .is_some_and(|(pk, qk)| self.treap.connected(pk, qk))
     }
     fn upsert_node_raw(&mut self, n: N) -> ITKey {
-        match self.link.entry((n, n)) {
+        match self.link.entry_left((n, n)) {
             Entry::Occupied(e) => *e.get(),
             Entry::Vacant(e) => *e.insert(self.treap.make_tree()),
         }
@@ -334,10 +391,13 @@ impl<N: Hash + Eq + Copy + Debug, A> EulerTourTree<N, A> {
         self.link.insert((q, p), self.treap.push(qr));
         self.treap.merge(pr, qr)
     }
-    fn insert_edge(&mut self, p: N, q: N, handle: &mut impl AggHandle<Agg = A>) {
+    fn insert_edge(&mut self, p: N, q: N, handle: &mut impl AggHandle<Agg = A>)
+    where
+        N: Debug,
+    {
         assert_ne!(p, q, "cannot insert edge between same nodes");
         // Edge already exists.
-        if self.link.contains_key(&(p, q)) {
+        if self.link.contains_left((p, q)) {
             return;
         }
 
@@ -371,14 +431,15 @@ impl<N: Hash + Eq + Copy + Debug, A> EulerTourTree<N, A> {
         handle: &'h mut H,
     ) -> Option<RemoveHandle<'h, N, A, H>>
     where
+        N: Debug,
         H: AggHandle<Agg = A>,
     {
         assert_ne!(p, q, "cannot remove edge between same nodes");
 
-        let e0 = self.link.remove(&(p, q))?;
+        let e0 = self.link.remove_left((p, q))?;
         let e1 = self
             .link
-            .remove(&(q, p))
+            .remove_left((q, p))
             .expect("both directions should have associated keys");
         let agg = self
             .agg
@@ -412,7 +473,7 @@ impl<N: Hash + Eq + Copy + Debug, A> EulerTourTree<N, A> {
     }
 
     fn get_root(&self, p: N) -> Option<ITKey> {
-        let &pk = self.link.get(&(p, p))?;
+        let pk = self.link.get_left((p, p))?;
         let root = self.treap.find_root(pk);
         Some(root)
     }
@@ -422,10 +483,22 @@ impl<N: Hash + Eq + Copy + Debug, A> EulerTourTree<N, A> {
     fn get_agg_mut(&mut self, p: N) -> Option<&mut A> {
         self.agg.get_mut(self.get_root(p)?)
     }
+
+    fn connected_nodes(&self, p: N) -> impl IntoIterator<Item = N> {
+        let pk = self.link[(p, p)];
+        self.treap
+            .connected_iter(pk)
+            .map(|k| self.link.right[k])
+            .filter_map(|(l, r)| (l == r).then_some(l))
+    }
 }
-impl<N: Hash + Eq + Copy + Debug, A> Default for EulerTourTree<N, A> {
+impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
     fn default() -> Self {
-        Self { treap: Default::default(), link: Default::default(), agg: Default::default() }
+        Self {
+            treap: Default::default(),
+            link: Default::default(),
+            agg: Default::default(),
+        }
     }
 }
 
@@ -447,11 +520,11 @@ where
     fn split_inner(&mut self) {
         // Remove excess singleton nodes and determine what the trees are presently:
         let rem_roots = self.edge.map(|n| {
-            let k = self.ett.link[&(n, n)];
+            let k = self.ett.link[(n, n)];
             match self.ett.treap.is_singleton(k) {
                 // Remove excess singleton nodes:
                 true => {
-                    self.ett.link.remove(&(n, n));
+                    self.ett.link.remove_left((n, n));
                     self.ett.treap.shift_raw(k).1
                 }
                 // Tree still exists:
@@ -479,10 +552,10 @@ where
     pub fn replace(mut self, p: N, q: N) -> Result<(), Self> {
         let old_roots = self
             .edge
-            .map(|n| self.ett.treap.find_root(self.ett.link[&(n, n)]));
+            .map(|n| self.ett.treap.find_root(self.ett.link[(n, n)]));
 
-        let pk = self.ett.link[&(p, p)];
-        let qk = self.ett.link[&(q, q)];
+        let pk = self.ett.link[(p, p)];
+        let qk = self.ett.link[(q, q)];
         let pr = self.ett.treap.find_root(pk);
         let qr = self.ett.treap.find_root(qk);
         match old_roots == [pr, qr] || old_roots == [qr, pr] {
