@@ -78,6 +78,24 @@ impl ImplicitTreap {
     pub fn connected(&self, k0: ITKey, k1: ITKey) -> bool {
         self.find_root(k0) == self.find_root(k1)
     }
+    /// Returns an iterator of all keys on this node's subtree
+    /// (is the node or is a descendant of the node).
+    fn subtree_iter(&self, root: ITKey) -> impl Iterator<Item = ITKey> {
+        let mut frontier = vec![root];
+        std::iter::from_fn(move || {
+            let curr = frontier.pop()?;
+            // Add children:
+            let [cl, cr] = self.arena[curr].children;
+            frontier.extend(cl);
+            frontier.extend(cr);
+
+            Some(curr)
+        })
+    }
+    /// Returns an iterator of all keys connected to this one.
+    fn connected_iter(&self, target: ITKey) -> impl Iterator<Item = ITKey> {
+        self.subtree_iter(self.find_root(target))
+    }
 
     /// Constructs a new tree with a single node and returns the key to the node.
     pub fn make_tree(&mut self) -> ITKey {
