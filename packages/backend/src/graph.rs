@@ -297,10 +297,15 @@ impl<R> std::fmt::Debug for ImplicitTreap<R> {
 }
 
 trait AggHandle {
+    type Node;
     type Agg;
     fn create(&mut self) -> Self::Agg;
     fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg;
-    fn split(&mut self, a: Self::Agg) -> (Self::Agg, Self::Agg);
+    fn split(
+        &mut self,
+        a: Self::Agg,
+        split_off: impl IntoIterator<Item = Self::Node>,
+    ) -> (Self::Agg, Self::Agg);
     fn delete(&mut self, a: Self::Agg);
 }
 
@@ -432,7 +437,7 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     ) -> Option<RemoveHandle<'h, N, A, H>>
     where
         N: Debug,
-        H: AggHandle<Agg = A>,
+        H: AggHandle<Node = N, Agg = A>,
     {
         assert_ne!(p, q, "cannot remove edge between same nodes");
 
@@ -505,7 +510,7 @@ impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
 struct RemoveHandle<'h, N, A, Handle>
 where
     N: Hash + Eq + Copy + Debug,
-    Handle: AggHandle<Agg = A>,
+    Handle: AggHandle<Node = N, Agg = A>,
 {
     ett: &'h mut EulerTourTree<N, A>,
     handle: &'h mut Handle,
@@ -515,7 +520,7 @@ where
 impl<'h, N, A, Handle> RemoveHandle<'h, N, A, Handle>
 where
     N: Hash + Eq + Copy + Debug,
-    Handle: AggHandle<Agg = A>,
+    Handle: AggHandle<Node = N, Agg = A>,
 {
     fn split_inner(&mut self) {
         // Remove excess singleton nodes and determine what the trees are presently:
@@ -539,7 +544,9 @@ where
                 self.ett.agg.insert(n, agg);
             }
             [Some(l), Some(r)] => {
-                let (la, ra) = self.handle.split(agg);
+                let (la, ra) = self
+                    .handle
+                    .split(agg, self.ett.connected_nodes(self.edge[R]));
                 self.ett.agg.insert(l, la);
                 self.ett.agg.insert(r, ra);
             }
@@ -572,7 +579,7 @@ where
 impl<'h, N, A, Handle> Drop for RemoveHandle<'h, N, A, Handle>
 where
     N: Hash + Eq + Copy + Debug,
-    Handle: AggHandle<Agg = A>,
+    Handle: AggHandle<Node = N, Agg = A>,
 {
     fn drop(&mut self) {
         // If handle hasn't been used, default to split:
