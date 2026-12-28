@@ -396,38 +396,46 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         self.link.insert((q, p), self.treap.push(qr));
         self.treap.merge(pr, qr)
     }
-    fn insert_edge(&mut self, p: N, q: N, handle: &mut impl AggHandle<Agg = A>)
+    fn insert_edge(
+        &mut self,
+        p: N,
+        q: N,
+        handle: &mut impl AggHandle<Agg = A>,
+    ) -> Result<(), InsertErr>
     where
         N: Debug,
     {
         assert_ne!(p, q, "cannot insert edge between same nodes");
         // Edge already exists.
         if self.link.contains_left((p, q)) {
-            return;
+            return Err(InsertErr::EdgeExists);
         }
 
         let pk = self.upsert_node_raw(p);
         let qk = self.upsert_node_raw(q);
         // These must be originally disconnected, otherwise the edge cannot be added to the ETT
         //     (as the graph would cease to be a forest).
-        if !self.treap.connected(pk, qk) {
-            // Remove current root aggregates for later:
-            let pa = self.agg.remove(self.treap.find_root(pk));
-            let qa = self.agg.remove(self.treap.find_root(qk));
-            //
-
-            let nr = self.insert_edge_raw(p, pk, q, qk);
-
-            // Handle aggregates:
-            self.agg.insert(
-                nr,
-                match (pa, qa) {
-                    (None, None) => handle.create(),
-                    (None, Some(a)) | (Some(a), None) => a,
-                    (Some(l), Some(r)) => handle.merge(l, r),
-                },
-            );
+        if self.treap.connected(pk, qk) {
+            return Err(InsertErr::AlreadyConnected);
         }
+        // Remove current root aggregates for later:
+        let pa = self.agg.remove(self.treap.find_root(pk));
+        let qa = self.agg.remove(self.treap.find_root(qk));
+        //
+
+        let nr = self.insert_edge_raw(p, pk, q, qk);
+
+        // Handle aggregates:
+        self.agg.insert(
+            nr,
+            match (pa, qa) {
+                (None, None) => handle.create(),
+                (None, Some(a)) | (Some(a), None) => a,
+                (Some(l), Some(r)) => handle.merge(l, r),
+            },
+        );
+
+        Ok(())
     }
     fn remove_edge<'h, H>(
         &'h mut self,
@@ -507,6 +515,10 @@ impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
     }
 }
 
+enum InsertErr {
+    EdgeExists,
+    AlreadyConnected,
+}
 struct RemoveHandle<'h, N, A, Handle>
 where
     N: Hash + Eq + Copy + Debug,
