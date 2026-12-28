@@ -1,5 +1,5 @@
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
 
@@ -308,7 +308,30 @@ trait AggHandle {
     ) -> (Self::Agg, Self::Agg);
     fn delete(&mut self, a: Self::Agg);
 }
+impl<A: AggHandle> AggHandle for &mut A {
+    type Node = A::Node;
+    type Agg = A::Agg;
 
+    fn create(&mut self) -> Self::Agg {
+        (**self).create()
+    }
+
+    fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg {
+        (**self).merge(left, right)
+    }
+
+    fn split(
+        &mut self,
+        a: Self::Agg,
+        split_off: impl IntoIterator<Item = Self::Node>,
+    ) -> (Self::Agg, Self::Agg) {
+        (**self).split(a, split_off)
+    }
+
+    fn delete(&mut self, a: Self::Agg) {
+        (**self).delete(a);
+    }
+}
 struct BiMap<L: Hash + Eq + Copy, R: Key> {
     left: HashMap<L, R>,
     right: SparseSecondaryMap<R, L>,
@@ -396,14 +419,10 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         self.link.insert((q, p), self.treap.push(qr));
         self.treap.merge(pr, qr)
     }
-    fn insert_edge(
-        &mut self,
-        p: N,
-        q: N,
-        handle: &mut impl AggHandle<Agg = A>,
-    ) -> Result<(), InsertErr>
+    fn insert_edge<H>(&mut self, p: N, q: N, mut handle: H) -> Result<(), InsertErr>
     where
         N: Debug,
+        H: AggHandle<Agg = A>,
     {
         assert_ne!(p, q, "cannot insert edge between same nodes");
         // Edge already exists.
@@ -437,12 +456,7 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
 
         Ok(())
     }
-    fn remove_edge<'h, H>(
-        &'h mut self,
-        p: N,
-        q: N,
-        handle: &'h mut H,
-    ) -> Option<RemoveHandle<'h, N, A, H>>
+    fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> Option<RemoveHandle<'_, N, A, H>>
     where
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
@@ -525,7 +539,7 @@ where
     Handle: AggHandle<Node = N, Agg = A>,
 {
     ett: &'h mut EulerTourTree<N, A>,
-    handle: &'h mut Handle,
+    handle: Handle,
     agg: Option<A>,
     edge: [N; 2],
 }
@@ -534,7 +548,18 @@ where
     N: Hash + Eq + Copy + Debug,
     Handle: AggHandle<Node = N, Agg = A>,
 {
-    fn split_inner(&mut self) {
+    fn get_agg(&self) -> &A {
+        self.agg.as_ref().expect("Aggregate to not yet be consumed")
+    }
+    fn get_agg_mut(&mut self) -> &mut A {
+        self.agg.as_mut().expect("Aggregate to not yet be consumed")
+    }
+
+    fn ref_split(&mut self) -> bool {
+        let Some(agg) = self.agg.take() else {
+            return false;
+        };
+
         // Remove excess singleton nodes and determine what the trees are presently:
         let rem_roots = self.edge.map(|n| {
             let k = self.ett.link[(n, n)];
@@ -549,7 +574,6 @@ where
             }
         });
 
-        let agg = self.agg.take().expect("aggregate to exist");
         match rem_roots {
             [None, None] => self.handle.delete(agg),
             [None, Some(n)] | [Some(n), None] => {
@@ -563,12 +587,17 @@ where
                 self.ett.agg.insert(r, ra);
             }
         }
+
+        true
+    }
+    fn split(mut self) -> bool {
+        self.ref_split()
     }
 
-    pub fn split(mut self) {
-        self.split_inner();
-    }
-    pub fn replace(mut self, p: N, q: N) -> Result<(), Self> {
+    pub fn replace(&mut self, p: N, q: N) -> bool {
+        if self.agg.is_none() {
+            return false;
+        }
         let old_roots = self
             .edge
             .map(|n| self.ett.treap.find_root(self.ett.link[(n, n)]));
@@ -577,15 +606,14 @@ where
         let qk = self.ett.link[(q, q)];
         let pr = self.ett.treap.find_root(pk);
         let qr = self.ett.treap.find_root(qk);
-        match old_roots == [pr, qr] || old_roots == [qr, pr] {
-            true => {
-                let nr = self.ett.insert_edge_raw(p, pk, q, qk);
-                let agg = self.agg.take().expect("aggregate to exist");
-                self.ett.agg.insert(nr, agg);
-                Ok(())
-            }
-            false => Err(self),
+
+        let compatible = old_roots == [pr, qr] || old_roots == [qr, pr];
+        if compatible {
+            let nr = self.ett.insert_edge_raw(p, pk, q, qk);
+            let agg = self.agg.take().expect("aggregate to exist");
+            self.ett.agg.insert(nr, agg);
         }
+        compatible
     }
 }
 impl<'h, N, A, Handle> Drop for RemoveHandle<'h, N, A, Handle>
@@ -595,8 +623,117 @@ where
 {
     fn drop(&mut self) {
         // If handle hasn't been used, default to split:
-        if self.agg.is_some() {
-            self.split_inner();
+        self.ref_split();
+    }
+}
+
+struct DGAggHandle<A>(A);
+impl<A: AggHandle<Node: Hash + Eq>> AggHandle for DGAggHandle<A> {
+    type Node = A::Node;
+    type Agg = (HashSet<(Self::Node, Self::Node)>, A::Agg);
+
+    fn create(&mut self) -> Self::Agg {
+        (HashSet::default(), self.0.create())
+    }
+    fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg {
+        let (mut lm, la) = left;
+        let (rm, ra) = right;
+
+        lm.extend(rm);
+        (lm, self.0.merge(la, ra))
+    }
+
+    fn split(
+        &mut self,
+        agg: Self::Agg,
+        split_off: impl IntoIterator<Item = Self::Node>,
+    ) -> (Self::Agg, Self::Agg) {
+        // This should only be invoked assuming no edges exist between l-r.
+        let (mut lm, a) = agg;
+
+        let split_off = HashSet::<_>::from_iter(split_off);
+        // Each edge will either be (L, L), (L, R), or (R, R).
+        // The (L, R) case is excluded by the above, so we can extract
+        // by finding nodes which were split off.
+        let rm = lm.extract_if(|(p, _)| split_off.contains(p)).collect();
+        let (la, ra) = self.0.split(a, split_off);
+
+        ((lm, la), (rm, ra))
+    }
+
+    fn delete(&mut self, a: Self::Agg) {
+        self.0.delete(a.1)
+    }
+}
+struct DynGraph<N: Hash + Eq + Copy, A> {
+    inner: EulerTourTree<N, (HashSet<(N, N)>, A)>,
+}
+impl<N: Hash + Eq + Copy, A> DynGraph<N, A> {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn connected(&mut self, p: N, q: N) -> bool {
+        self.inner.connected(p, q)
+    }
+    fn insert_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
+    where
+        N: Debug,
+        H: AggHandle<Node = N, Agg = A>,
+    {
+        match self.inner.insert_edge(p, q, DGAggHandle(handle)) {
+            Ok(()) => true,
+            Err(InsertErr::EdgeExists) => false,
+            Err(InsertErr::AlreadyConnected) => {
+                let extra = &mut self
+                    .inner
+                    .get_agg_mut(p)
+                    .expect("expected agg for existing tree")
+                    .0;
+
+                extra.insert((p, q)) && extra.insert((q, p))
+            }
+        }
+    }
+    fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
+    where
+        N: Debug,
+        H: AggHandle<Node = N, Agg = A>,
+    {
+        let Some(mut rh) = self.inner.remove_edge(p, q, DGAggHandle(handle)) else {
+            return false;
+        };
+
+        let mut extras = std::mem::take(&mut rh.get_agg_mut().0);
+        let merger = extras.iter().find(|&&(p, q)| rh.replace(p, q)).copied();
+
+        if let Some((p, q)) = merger {
+            // Replace succeeded, update and put extras back:
+            drop(rh);
+
+            extras.remove(&(p, q));
+            extras.remove(&(q, p));
+            self.inner
+                .get_agg_mut(p)
+                .expect("aggregate for newly created tree to exist")
+                .0 = extras;
+        } else {
+            // Replace did not succeed, so we put the extras back and split:
+            rh.get_agg_mut().0 = extras;
+            rh.split();
+        }
+
+        true
+    }
+
+    fn connected_nodes(&self, p: N) -> impl IntoIterator<Item = N> {
+        self.inner.connected_nodes(p)
+    }
+}
+impl<N: Hash + Eq + Copy, A> Default for DynGraph<N, A> {
+    fn default() -> Self {
+        Self {
+            inner: Default::default(),
         }
     }
 }
