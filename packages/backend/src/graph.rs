@@ -1,4 +1,4 @@
-use std::collections::hash_map::{Entry, Keys};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -47,11 +47,6 @@ impl<R: Rng> ImplicitTreap<R> {
     }
 }
 impl ImplicitTreap {
-    /// Constructs a new implicit treap.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
     fn find_root_and_index(&self, mut k: ITKey) -> (ITKey, usize) {
         // The index is the number of nodes left of this node.
         // Everything on the left subtree is left of this node.
@@ -364,16 +359,6 @@ struct BiMap<L: Hash + Eq + Copy, R: Key> {
     right: SparseSecondaryMap<R, L>,
 }
 impl<L: Hash + Eq + Copy, R: Key> BiMap<L, R> {
-    fn new() -> Self {
-        Self::default()
-    }
-    fn get_left(&self, k: L) -> Option<R> {
-        self.left.get(&k).copied()
-    }
-    fn get_right(&self, k: R) -> Option<L> {
-        self.right.get(k).copied()
-    }
-
     fn insert(&mut self, k: L, v: R) {
         self.remove_left(k);
         self.remove_right(v);
@@ -393,14 +378,14 @@ impl<L: Hash + Eq + Copy, R: Key> BiMap<L, R> {
         Some(l)
     }
 
+    fn get_left(&self, k: L) -> Option<R> {
+        self.left.get(&k).copied()
+    }
     fn entry_left(&mut self, k: L) -> Entry<'_, L, R> {
         self.left.entry(k)
     }
     fn contains_left(&self, k: L) -> bool {
         self.left.contains_key(&k)
-    }
-    fn keys_left(&self) -> Keys<'_, L, R> {
-        self.left.keys()
     }
 }
 impl<L: Hash + Eq + Copy, R: Key> Default for BiMap<L, R> {
@@ -433,16 +418,6 @@ struct EulerTourTree<N: Hash + Eq + Copy, A> {
     agg: SparseSecondaryMap<ITKey /* root */, A>,
 }
 impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
-    fn new() -> Self {
-        Self::default()
-    }
-
-    fn connected(&mut self, p: N, q: N) -> bool {
-        self.link
-            .get_left((p, p))
-            .zip(self.link.get_left((q, q)))
-            .is_some_and(|(pk, qk)| self.treap.connected(pk, qk))
-    }
     fn upsert_node_raw(&mut self, n: N) -> ITKey {
         match self.link.entry_left((n, n)) {
             Entry::Occupied(e) => *e.get(),
@@ -603,9 +578,6 @@ where
     N: Hash + Eq + Copy + Debug,
     Handle: AggHandle<Node = N, Agg = A>,
 {
-    fn get_agg(&self) -> &A {
-        self.agg.as_ref().expect("Aggregate to not yet be consumed")
-    }
     fn get_agg_mut(&mut self) -> &mut A {
         self.agg.as_mut().expect("Aggregate to not yet be consumed")
     }
@@ -729,13 +701,6 @@ pub struct DynGraph<N: Hash + Eq + Copy, A> {
     inner: EulerTourTree<N, (HashSet<[N; 2]>, A)>,
 }
 impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn connected(&mut self, p: N, q: N) -> bool {
-        self.inner.connected(p, q)
-    }
     pub fn insert_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
         N: Debug,
@@ -785,17 +750,9 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
         true
     }
 
-    pub fn component_nodes(&self, p: N) -> impl Iterator<Item = N> {
-        self.inner.component_nodes(p)
-    }
-
     pub fn get_agg(&self, p: N) -> Option<&A> {
         Some(&self.inner.get_agg(p)?.1)
     }
-    pub fn get_agg_mut(&mut self, p: N) -> Option<&mut A> {
-        Some(&mut self.inner.get_agg_mut(p)?.1)
-    }
-
     pub fn contains_edge(&self, p: N, q: N) -> bool {
         self.inner.contains_edge(p, q) || self.inner.get_agg(p).unwrap().0.contains(&edge_key(p, q))
     }
@@ -825,7 +782,7 @@ mod test {
 
     #[test]
     fn treap() {
-        let mut treap = ImplicitTreap::new();
+        let mut treap = ImplicitTreap::default();
 
         let ks: [_; 10] = std::array::from_fn(|_| treap.make_tree());
         println!("{treap:?}\n");
@@ -851,7 +808,7 @@ mod test {
 
     #[test]
     fn treap_log() {
-        let mut treap = ImplicitTreap::new();
+        let mut treap = ImplicitTreap::default();
 
         let mut last = treap.make_tree();
         for _ in 1..100_000 {
