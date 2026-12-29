@@ -485,7 +485,7 @@ impl WireSet {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeSet, HashMap, HashSet};
+    use std::collections::{BTreeSet, HashSet};
 
     use slotmap::SlotMap;
 
@@ -531,40 +531,17 @@ mod tests {
         let expected: BTreeSet<_> = nodes.into_iter().map(Into::into).collect();
         assert_eq!(actual, expected, "nodes in graph should match");
     }
-    fn assert_graph_edges<const N: usize, K>(set: &WireSet, all_edges: [(ValueKey, Vec<(K, K)>); N])
-        where K: Into<MeshKey> + Copy
+    fn assert_graph_edges<const N: usize, K>(set: &WireSet, all_edges: [Vec<(K, K)>; N])
+    where
+        K: Into<MeshKey> + Copy,
     {
         use crate::middle_end::wire::minmax;
-        
-        let expected_edgemap = HashMap::from(all_edges);
-        
-        let mut edgelist: Vec<_> = set.graph.all_edges().collect();
-        edgelist.sort_by_key(|&(_, _, vk)| vk);
-        // Check each chunk contains the same keys:
-        for chunk in edgelist.chunk_by(|(_, _, vk0), (_, _, vk1)| vk0 == vk1) {
-            let key = chunk[0].2;
 
-            let mut actual_edges: Vec<_> = chunk.iter()
-                .map(|&(a, b, _)| minmax(a, b))
-                .collect();
-            let mut expected_edges: Vec<_> = expected_edgemap[&key]
-                .iter()
-                .map(|&(l, r)| minmax(l.into(), r.into()))
-                .collect();
-
-            actual_edges.sort();
-            expected_edges.sort();
-            assert_eq!(actual_edges, expected_edges, "edges for key {key:?} should match")
-        }
-    }
-    fn assert_graph_edges_unkeyed<const N: usize, K>(set: &WireSet, all_edges: [Vec<(K, K)>; N])
-        where K: Into<MeshKey> + Copy
-    {
-        use crate::middle_end::wire::minmax;
-        
-        let expected_edgemap: HashSet<_> = all_edges.into_iter()
+        let expected_edgemap: HashSet<_> = all_edges
+            .into_iter()
             .map(|edgeset| {
-                let mut set: Vec<_> = edgeset.into_iter()
+                let mut set: Vec<_> = edgeset
+                    .into_iter()
                     .map(|(l, r)| minmax(l.into(), r.into()))
                     .collect();
                 set.sort();
@@ -572,14 +549,12 @@ mod tests {
                 set
             })
             .collect();
-        
-        let mut edgelist: Vec<_> = set.graph.all_edges().collect();
-        edgelist.sort_by_key(|&(_, _, vk)| vk);
-        let actual_edgemap: HashSet<_> = edgelist.chunk_by(|(_, _, vk0), (_, _, vk1)| vk0 == vk1)
-            .map(|edgeset| {
-                let mut set: Vec<_> = edgeset.iter()
-                    .map(|&(a, b, _)| minmax(a, b))
-                    .collect();
+
+        let actual_edgemap: HashSet<_> = set
+            .graph
+            .all_edges()
+            .map(|(edges, _)| {
+                let mut set: Vec<_> = edges.into_iter().map(|(l, r)| minmax(l, r)).collect();
                 set.sort();
 
                 set
@@ -587,6 +562,32 @@ mod tests {
             .collect();
 
         assert_eq!(actual_edgemap, expected_edgemap, "edges did not match");
+    }
+    fn assert_connected(set: &WireSet, p: impl Into<MeshKey>, q: impl Into<MeshKey>) {
+        let p = p.into();
+        let q = q.into();
+
+        let pk = set
+            .find_key(p)
+            .expect("{p:?} to be in set with an assigned value key");
+        let qk = set
+            .find_key(q)
+            .expect("{q:?} to be in set with an assigned value key");
+
+        assert!(pk == qk, "expected nodes {p:?}, {q:?} to be connected")
+    }
+    fn assert_not_connected(set: &WireSet, p: impl Into<MeshKey>, q: impl Into<MeshKey>) {
+        let p = p.into();
+        let q = q.into();
+
+        let pk = set
+            .find_key(p)
+            .expect("{p:?} to be in set with an assigned value key");
+        let qk = set
+            .find_key(q)
+            .expect("{q:?} to be in set with an assigned value key");
+
+        assert!(pk != qk, "expected nodes {p:?}, {q:?} to be not connected")
     }
     fn w(p: Coord, q: Coord) -> Wire {
         Wire::from_endpoints(p, q)
@@ -602,17 +603,16 @@ mod tests {
         let nodes @ [n00, n01, n11, n12, n02] = [(0, 0), (0, 4), (4, 4), (4, 10), (0, 10)];
 
         // Add nodes:
-        let key = ws.add_wire(w(n00, n01), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n11, n12), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n01, n02), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n11, n12), &mut keygen));
+        assert!(ws.add_wire(w(n01, n02), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, nodes);
 
-        let edges = [(n00, n01), (n01, n11), (n11, n12), (n01, n02)];
-        assert_graph_edges(&ws, [(key, edges.to_vec())]);
+        let edges = vec![(n00, n01), (n01, n11), (n11, n12), (n01, n02)];
+        assert_graph_edges(&ws, [edges]);
     }
 
     #[test]
@@ -620,8 +620,8 @@ mod tests {
         let mut keygen = Keygen::new();
         let mut ws = WireSet::default();
 
-        assert!(ws.add_wire(w((0, 0), (0, 1)), &mut keygen).is_some());
-        assert!(ws.add_wire(w((0, 0), (0, 1)), &mut keygen).is_none()); // same wire
+        assert!(ws.add_wire(w((0, 0), (0, 1)), &mut keygen));
+        assert!(!ws.add_wire(w((0, 0), (0, 1)), &mut keygen)); // same wire
     }
 
     #[test]
@@ -635,39 +635,34 @@ mod tests {
         ];
 
         // Add nodes ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let k0 = ws.add_wire(w(n00, n01), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n02), &mut keygen), Some(k0));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
+        assert!(ws.add_wire(w(n01, n02), &mut keygen));
+        assert_connected(&ws, n00, n02);
         
-        let k1 = ws.add_wire(w(n10, n11), &mut keygen)
-            .expect("Expected second wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n11, n12), &mut keygen), Some(k1));
+        assert!(ws.add_wire(w(n10, n11), &mut keygen));
+        assert!(ws.add_wire(w(n11, n12), &mut keygen));
+        assert_connected(&ws, n10, n12);
+        assert_not_connected(&ws, n00, n10);
         
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, nodes);
 
-        let edges = [
-            (n00, n01), (n01, n02),
-            (n10, n11), (n11, n12)
-        ];
         assert_graph_edges(&ws, [
-            (k0, edges[0..2].to_vec()),
-            (k1, edges[2..4].to_vec()),
+            vec![(n00, n01), (n01, n02)],
+            vec![(n10, n11), (n11, n12)],
         ]);
 
         // Join ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let join_key = ws.add_wire(w(n01, n11), &mut keygen)
-            .expect("Expected wire addition to succeed");
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert_connected(&ws, n00, n10);
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, nodes);
-        assert_graph_edges(&ws, [(
-                join_key, vec![
-                (n00, n01), (n01, n02),
-                (n10, n11), (n11, n12),
-                (n01, n11)
-            ]
-        )]);
+        assert_graph_edges(&ws, [vec![
+            (n00, n01), (n01, n02),
+            (n10, n11), (n11, n12),
+            (n01, n11)
+        ]]);
     }
 
     #[test]
@@ -684,28 +679,24 @@ mod tests {
         ];
 
         // Add nodes (1) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let key = ws.add_wire(w(n01, n02), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n02, n03), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n00, n01), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n01, n02), &mut keygen));
+        assert!(ws.add_wire(w(n02, n03), &mut keygen));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
         
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n00, n03]);
-        
-        assert_graph_edges(&ws, [
-            (key, vec![(n00, n03)]),
-        ]);
+        assert_graph_edges(&ws, [vec![(n00, n03)]]);
 
         // Add nodes (2) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        assert_eq!(ws.add_wire(w(n13, n03), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n03, n04), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n04, n05), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n13, n03), &mut keygen));
+        assert!(ws.add_wire(w(n03, n04), &mut keygen));
+        assert!(ws.add_wire(w(n04, n05), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n00, n03, n13, n05]);
         
-        let edges = [(n00, n03), (n03, n13), (n03, n05)];
-        assert_graph_edges(&ws, [(key, edges.to_vec())]);
+        let edges = vec![(n00, n03), (n03, n13), (n03, n05)];
+        assert_graph_edges(&ws, [edges]);
     }
 
     #[test]
@@ -717,19 +708,15 @@ mod tests {
             (1, 1), (3, 1), (5, 1), (7, 1)
         ];
 
-        let key = ws.add_wire(w(n00, n02), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n03), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n00, n02), &mut keygen));
+        assert!(ws.add_wire(w(n01, n03), &mut keygen));
         // Nothing added:
-        assert!(ws.add_wire(w(n00, n03), &mut keygen).is_none());
-        assert!(ws.add_wire(w(n00, n02), &mut keygen).is_none());
+        assert!(!ws.add_wire(w(n00, n03), &mut keygen));
+        assert!(!ws.add_wire(w(n00, n02), &mut keygen));
         
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n00, n03]);
-
-        assert_graph_edges(&ws, [
-            (key, vec![(n00, n03)]),
-        ]);
+        assert_graph_edges(&ws, [vec![(n00, n03)]]);
     }
 
     #[test]
@@ -744,15 +731,14 @@ mod tests {
         ];
 
         // Add nodes (1) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let key = ws.add_wire(w(n00, n02), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n00, n02), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n00, n01, n02, n11]);
 
-        let edges = [(n00, n01), (n01, n02), (n01, n11)];
-        assert_graph_edges(&ws, [(key, edges.to_vec())]);
+        let edges = vec![(n00, n01), (n01, n02), (n01, n11)];
+        assert_graph_edges(&ws, [edges]);
     }
 
     #[test]
@@ -768,15 +754,14 @@ mod tests {
         ];
 
         // Add nodes (1) ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let key = ws.add_wire(w(n01, n11), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n00, n02), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n00, n02), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n00, n01, n02, n11]);
 
-        let edges = [(n00, n01), (n01, n02), (n01, n11)];
-        assert_graph_edges(&ws, [(key, edges.to_vec())]);
+        let edges = vec![(n00, n01), (n01, n02), (n01, n11)];
+        assert_graph_edges(&ws, [edges]);
     }
     
     #[test]
@@ -789,25 +774,20 @@ mod tests {
         ];
 
         // Add edges ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let k0 = ws.add_wire(w(n10, n12), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        let k1 = ws.add_wire(w(n01, n21), &mut keygen)
-            .expect("Expected second wire add to be successful and require no joins");
-        assert_ne!(k0, k1);
+        assert!(ws.add_wire(w(n10, n12), &mut keygen));
+        assert!(ws.add_wire(w(n01, n21), &mut keygen));
+        assert_not_connected(&ws, n10, n01);
 
-        assert!(ws.add_wire(w(n11, n10), &mut keygen).is_none());
-        assert!(ws.add_wire(w(n11, n12), &mut keygen).is_none());
-        assert!(ws.add_wire(w(n11, n01), &mut keygen).is_none());
-        assert!(ws.add_wire(w(n11, n21), &mut keygen).is_none());
+        assert!(!ws.add_wire(w(n11, n10), &mut keygen));
+        assert!(!ws.add_wire(w(n11, n12), &mut keygen));
+        assert!(!ws.add_wire(w(n11, n01), &mut keygen));
+        assert!(!ws.add_wire(w(n11, n21), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n10, n12, n01, n21]);
 
         let [e0, e1] = [(n10, n12), (n01, n21)];
-        assert_graph_edges(&ws, [
-            (k0, vec![e0]),
-            (k1, vec![e1])
-        ]);
+        assert_graph_edges(&ws, [vec![e0], vec![e1]]);
     }
     
     #[test]
@@ -820,23 +800,18 @@ mod tests {
         ];
 
         // Add edges ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let k0 = ws.add_wire(w(n10, n12), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        let k1 = ws.add_wire(w(n01, n21), &mut keygen)
-            .expect("Expected second wire add to be successful and require no joins");
-        assert_ne!(k0, k1);
+        assert!(ws.add_wire(w(n10, n12), &mut keygen));
+        assert!(ws.add_wire(w(n01, n21), &mut keygen));
+        assert_not_connected(&ws, n10, n01);
 
-        assert_eq!(ws.add_wire(w(n11, n31), &mut keygen), Some(k1));
-        assert_eq!(ws.add_wire(w(n11, n13), &mut keygen), Some(k0));
+        assert!(ws.add_wire(w(n11, n31), &mut keygen));
+        assert!(ws.add_wire(w(n11, n13), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n10, n13, n01, n31]);
 
         let [e0, e1] = [(n10, n13), (n01, n31)];
-        assert_graph_edges(&ws, [
-            (k0, vec![e0]),
-            (k1, vec![e1])
-        ]);
+        assert_graph_edges(&ws, [vec![e0, e1]]);
     }
 
     #[test]
@@ -847,11 +822,10 @@ mod tests {
         let [n00, n01, n11, n12, n02] = [(0, 0), (0, 4), (4, 4), (4, 10), (0, 10)];
 
         // Add nodes:
-        let key = ws.add_wire(w(n00, n01), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n11, n12), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n01, n02), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n11, n12), &mut keygen));
+        assert!(ws.add_wire(w(n01, n02), &mut keygen));
 
         // Remove nodes:
         assert!(ws.remove_wire(w(n01, n02), &mut keygen));
@@ -872,12 +846,11 @@ mod tests {
 
         let [n0, n1, n2] = [(0, 1), (0, 2), (0, 3)];
         
-        ws.add_wire(w(n0, n1), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        
+        assert!(ws.add_wire(w(n0, n1), &mut keygen));
         assert!(ws.remove_wire(w(n0, n2), &mut keygen));
+        
         assert_graph_nodes(&ws, []);
-        assert_graph_edges_unkeyed::<_, MeshKey>(&ws, []);
+        assert_graph_edges::<_, MeshKey>(&ws, []);
         assert!(keygen.is_empty());
     }
 
@@ -889,14 +862,12 @@ mod tests {
         let [n0, n1, n2, n3, n4, n5] = [
             (0, 0), (0, 1), (0, 2), (0, 3), (0, 4), (0, 5)
         ];
-        ws.add_wire(w(n1, n2), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        ws.add_wire(w(n3, n4), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        
+        assert!(ws.add_wire(w(n1, n2), &mut keygen));
+        assert!(ws.add_wire(w(n3, n4), &mut keygen));
         assert!(ws.remove_wire(w(n0, n5), &mut keygen));
+        
         assert_graph_nodes(&ws, []);
-        assert_graph_edges_unkeyed::<_, MeshKey>(&ws, []);
+        assert_graph_edges::<_, MeshKey>(&ws, []);
         assert!(keygen.is_empty());
     }
 
@@ -907,8 +878,7 @@ mod tests {
 
         assert!(!ws.remove_wire(w((0, 0), (0, 1)), &mut keygen)); // Empty
 
-        let _ = ws.add_wire(w((0, 1), (0, 2)), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
+        assert!(ws.add_wire(w((0, 1), (0, 2)), &mut keygen));
         assert!(!ws.remove_wire(w((0, 5), (0, 9)), &mut keygen)); // Does not exist
     }
 
@@ -923,19 +893,18 @@ mod tests {
         ];
 
         // Add nodes ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let k0 = ws.add_wire(w(n00, n01), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n02), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n10, n11), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n11, n12), &mut keygen), Some(k0));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
+        assert!(ws.add_wire(w(n01, n02), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n10, n11), &mut keygen));
+        assert!(ws.add_wire(w(n11, n12), &mut keygen));
         
         // Remove nodes
         assert!(ws.remove_wire(w(n01, n11), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, nodes);
-        assert_graph_edges_unkeyed(&ws, [
+        assert_graph_edges(&ws, [
             vec![(n00, n01), (n01, n02)],
             vec![(n10, n11), (n11, n12)],
         ]);
@@ -952,19 +921,16 @@ mod tests {
         ];
 
         // Add nodes ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let key = ws.add_wire(w(n00, n01), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n01, n02), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n01, n02), &mut keygen));
         
         // Remove nodes
         assert!(ws.remove_wire(w(n01, n11), &mut keygen));
 
         // Check wire set constructed correctly
         assert_graph_nodes(&ws, [n00, n02]);
-        assert_graph_edges(&ws, [
-            (key, vec![(n00, n02)])
-        ]);
+        assert_graph_edges(&ws, [vec![(n00, n02)]]);
         assert_eq!(keygen.len(), 1);
     }
 
@@ -978,14 +944,13 @@ mod tests {
         ];
 
         // Test ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        ws.add_wire(w(n00, n03), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
+        assert!(ws.add_wire(w(n00, n03), &mut keygen));
         assert!(ws.remove_wire(w(n01, n02), &mut keygen));
 
         // Check wire set constructed correctly
         assert_graph_nodes(&ws, nodes);
 
-        assert_graph_edges_unkeyed(&ws, [
+        assert_graph_edges(&ws, [
             vec![(n00, n01)], vec![(n02, n03)]
         ]);
         assert_eq!(keygen.len(), 2);
@@ -1002,18 +967,17 @@ mod tests {
             ];
 
         // Add nodes:
-        let key = ws.add_wire(w(n00, n01), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n11, n10), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n10, n00), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n11, n12), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n12, n02), &mut keygen), Some(key));
-        assert_eq!(ws.add_wire(w(n02, n01), &mut keygen), Some(key));
+        assert!(ws.add_wire(w(n00, n01), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n11, n10), &mut keygen));
+        assert!(ws.add_wire(w(n10, n00), &mut keygen));
+        assert!(ws.add_wire(w(n11, n12), &mut keygen));
+        assert!(ws.add_wire(w(n12, n02), &mut keygen));
+        assert!(ws.add_wire(w(n02, n01), &mut keygen));
 
         // Remove nodes:
         assert!(ws.remove_wire(w(n01, n11), &mut keygen));
-        assert_graph_edges_unkeyed(&ws, [vec![
+        assert_graph_edges(&ws, [vec![
             (n00, n02),
             (n10, n12),
             (n10, n00),
@@ -1032,19 +996,17 @@ mod tests {
         ];
 
         // Test ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let k1 = ws.add_wire(w(n00, n02), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        let k2 = ws.add_wire(w(n03, n05), &mut keygen)
-            .expect("Expected second wire add to be successful and require no joins");
-        assert_ne!(k1, k2);
+        assert!(ws.add_wire(w(n00, n02), &mut keygen));
+        assert!(ws.add_wire(w(n03, n05), &mut keygen));
+        assert_not_connected(&ws, n00, n03);
         
         assert!(ws.remove_wire(w(n01, n04), &mut keygen));
 
         // Check wire set constructed correctly
         assert_graph_nodes(&ws, [n00, n01, n04, n05]);
 
-        let edges = [(n00, n01), (n04, n05)];
-        assert_graph_edges(&ws, [(k1, edges[..1].to_vec()), (k2, edges[1..].to_vec())]);
+        let [e0, e1] = [(n00, n01), (n04, n05)];
+        assert_graph_edges(&ws, [vec![e0], vec![e1]]);
         assert_eq!(keygen.len(), 2);
     }
 
@@ -1060,21 +1022,20 @@ mod tests {
         ];
 
         // Add nodes ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-        let k0 = ws.add_wire(w(n11, n12), &mut keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        assert_eq!(ws.add_wire(w(n01, n11), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n11, n21), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n02, n12), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n12, n22), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n10, n11), &mut keygen), Some(k0));
-        assert_eq!(ws.add_wire(w(n12, n13), &mut keygen), Some(k0));
+        assert!(ws.add_wire(w(n11, n12), &mut keygen));
+        assert!(ws.add_wire(w(n01, n11), &mut keygen));
+        assert!(ws.add_wire(w(n11, n21), &mut keygen));
+        assert!(ws.add_wire(w(n02, n12), &mut keygen));
+        assert!(ws.add_wire(w(n12, n22), &mut keygen));
+        assert!(ws.add_wire(w(n10, n11), &mut keygen));
+        assert!(ws.add_wire(w(n12, n13), &mut keygen));
         
         // Remove nodes
         assert!(ws.remove_wire(w(n10, n13), &mut keygen));
 
         // Check wire set was constructed correctly
         assert_graph_nodes(&ws, [n01, n21, n02, n22]);
-        assert_graph_edges_unkeyed(&ws, [
+        assert_graph_edges(&ws, [
             vec![(n01, n21)], vec![(n02, n22)],
         ]);
         assert_eq!(keygen.len(), 2);
@@ -1092,30 +1053,28 @@ mod tests {
         let port = (comp_keygen.gen_key(), 0);
         // Test ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         // Add a wire and put a port in the middle of it.
-        let k1 = ws.add_wire(w(n00, n02), &mut value_keygen)
-            .expect("Expected first wire add to be successful and require no joins");
-        let k2 = ws.add_port(n01, port.0, port.1, &mut value_keygen)
-            .expect("Expected port creation to succeed");
+        assert!(ws.add_wire(w(n00, n02), &mut value_keygen));
+        assert!(ws.add_port(n01, port.0, port.1, &mut value_keygen));
+        assert_connected(&ws, n00, port);
 
-        assert_eq!(k1, k2);
-        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
-        ])]);
+        ]]);
 
         // Remove one of the split wires and readd it.
         assert!(ws.remove_wire(w(n01, n02), &mut value_keygen));
-        let k3 = ws.add_wire(w(n01, n02), &mut value_keygen)
-            .expect("Expected second wire add to be successful and require no joins");
-        assert_eq!(k1, k3);
+        assert!(ws.add_wire(w(n01, n02), &mut value_keygen));
+        assert_connected(&ws, n00, n02);
+
         // Adding wires should be the same because the port still exists.
-        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
-        ])]);
+        ]]);
 
 
         // Remove the port.
         assert!(ws.remove_port(port.0, port.1, &mut value_keygen));
-        assert_graph_edges(&ws, [(k1, vec![(n00, n02)])]);
+        assert_graph_edges(&ws, [vec![(n00, n02)]]);
     }
     #[test]
     fn wireset_mid_port_2() {
@@ -1130,30 +1089,28 @@ mod tests {
         // Test ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
         // Add a port and put a wire in the middle of it
         
-        let k2 = ws.add_port(n01, port.0, port.1, &mut value_keygen)
-            .expect("Expected port creation to succeed");
-        let k1 = ws.add_wire(w(n00, n02), &mut value_keygen)
-            .expect("Expected first wire add to be successful and require no joins");
+        assert!(ws.add_port(n01, port.0, port.1, &mut value_keygen));
+        assert!(ws.add_wire(w(n00, n02), &mut value_keygen));
+        assert_connected(&ws, port, n00);
 
-        assert_eq!(k1, k2);
-        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
-        ])]);
+        ]]);
 
         // Remove one of the split wires and readd it.
         assert!(ws.remove_wire(w(n01, n02), &mut value_keygen));
-        let k3 = ws.add_wire(w(n01, n02), &mut value_keygen)
-            .expect("Expected second wire add to be successful and require no joins");
-        assert_eq!(k1, k3);
+        assert!(ws.add_wire(w(n01, n02), &mut value_keygen));
+        assert_connected(&ws, n00, n02);
+
         // Adding wires should be the same because the port still exists.
-        assert_graph_edges::<_, MeshKey>(&ws, [(k1, vec![
+        assert_graph_edges::<_, MeshKey>(&ws, [vec![
             (n00.into(), n01.into()), (n01.into(), n02.into()), (n01.into(), port.into())
-        ])]);
+        ]]);
 
 
         // Remove the port.
         assert!(ws.remove_port(port.0, port.1, &mut value_keygen));
-        assert_graph_edges(&ws, [(k1, vec![(n00, n02)])]);
+        assert_graph_edges(&ws, [vec![(n00, n02)]]);
     }
 
     #[test]
@@ -1168,23 +1125,18 @@ mod tests {
         // Setup:
         let tun = tunnel_gen.add_ref("tunnel!!!");
         let [t1, t2] = [comp_keygen.gen_key(), comp_keygen.gen_key()];
-        let k1 = ws.add_tunnel(n00, t1, tun, &mut value_keygen)
-            .expect("tunnel creation to succeed");
-        let k2 = ws.add_tunnel(n11, t2, tun, &mut value_keygen)
-            .expect("tunnel creation to succeed");
-        assert_eq!(k1, k2);
+        assert!(ws.add_tunnel(n00, t1, tun, &mut value_keygen));
+        assert!(ws.add_tunnel(n11, t2, tun, &mut value_keygen));
+        assert_connected(&ws, n00, n11);
 
-        let k3 = ws.add_wire(Wire::from_endpoints(n00, n01).unwrap(), &mut value_keygen)
-            .expect("wire creation to succeed");
-        let k4 = ws.add_wire(Wire::from_endpoints(n10, n11).unwrap(), &mut value_keygen)
-            .expect("wire creation to succeed");
-        assert_eq!(k1, k3);
-        assert_eq!(k3, k4);
+        assert!(ws.add_wire(Wire::from_endpoints(n00, n01).unwrap(), &mut value_keygen));
+        assert!(ws.add_wire(Wire::from_endpoints(n10, n11).unwrap(), &mut value_keygen));
+        assert_connected(&ws, n01, tun);
+        assert_connected(&ws, n11, tun);
 
         // Connect meshes:
-        let k5 = ws.add_wire(Wire::from_endpoints(n01, n10).unwrap(), &mut value_keygen)
-            .expect("wire creation to succeed");
-        assert_eq!(k1, k5);
+        assert!(ws.add_wire(Wire::from_endpoints(n01, n10).unwrap(), &mut value_keygen));
+        assert_connected(&ws, n00, n10);
 
         // Delete tunnel:
         assert!(ws.remove_tunnel(t1, tun, &mut value_keygen));
