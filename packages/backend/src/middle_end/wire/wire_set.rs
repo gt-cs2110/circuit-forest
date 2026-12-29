@@ -1,8 +1,7 @@
-use std::collections::{HashMap, HashSet};
-
-use pathfinding::directed::bfs::bfs_reach;
+use std::collections::HashMap;
 
 use crate::engine::ValueKey;
+use crate::graph::{AggHandle, DynGraph, InertHandle};
 use crate::middle_end::string_interner::TunnelSymbol;
 use crate::middle_end::wire::range_map::CoordNeighbors;
 use crate::middle_end::wire::{Wire, WireRangeMap};
@@ -67,9 +66,6 @@ impl TryFrom<MeshKey> for (ComponentKey, usize) {
     }
 }
 
-fn edge_key(p: MeshKey, q: MeshKey) -> [MeshKey; 2] {
-    super::minmax(p, q)
-}
 fn vecset_remove<T: PartialEq>(arr: &mut Vec<T>, target: &T) -> Option<()> {
     let index = arr.iter().position(|t| t == target)?;
     arr.swap_remove(index);
@@ -81,39 +77,34 @@ type ConnMap = HashMap<ConnKey, Vec<MeshKey>>;
 #[derive(Debug, Default)]
 struct WireGraph {
     ranges: WSRangeMap,
-    
     conns: ConnMap,
-    edges: HashMap<[MeshKey; 2], ValueKey>
+    components: DynGraph<MeshKey, ValueKey>
 }
 fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> WSNeighbors<'a> {
     fn get_iter<T>(t: Option<&Vec<T>>) -> std::slice::Iter<'_, T> {
         t.map_or_else(Default::default, |v| v.iter())
     }
     match k {
-            MeshKey::Joint(c) => WSNeighbors::Wire(ranges.neighbors(c), get_iter(ranges.get_data(c))),
-            MeshKey::Conn(k) => WSNeighbors::Conn(get_iter(conns.get(&k))),
-        }
+        MeshKey::Joint(c) => WSNeighbors::Wire(ranges.neighbors(c), get_iter(ranges.get_data(c))),
+        MeshKey::Conn(k) => WSNeighbors::Conn(get_iter(conns.get(&k))),
+    }
 }
 impl WireGraph {
+    fn find_key(&self, k: MeshKey) -> Option<ValueKey> {
+        self.components.get_agg(k).copied()
+    }
+
     fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
         ws_neighbors(&self.ranges, &self.conns, k)
     }
-    fn edges(&self, k: MeshKey) -> impl DoubleEndedIterator<Item=(MeshKey, MeshKey, ValueKey)> {
-        self.neighbors(k)
-            .map(move |n| (k, n, self.edges[&edge_key(k, n)]))
-    }
-    fn all_edges(&self) -> impl Iterator<Item=(MeshKey, MeshKey, ValueKey)> {
-        self.edges.iter()
-            .map(|(&[m0, m1], &v)| (m0, m1, v))
+    fn all_edges(&self) -> impl Iterator<Item=(Vec<(MeshKey, MeshKey)>, ValueKey)> {
+        self.components.all_edges()
+            .map(|(edges, &agg)| (edges, agg))
     }
     #[cfg(test)]
     fn all_nodes(&self) -> impl Iterator<Item = MeshKey> {
         self.ranges.points().map(Into::into)
             .chain(self.conns.keys().copied().map(Into::into))
-    }
-    
-    fn edge_weight(&self, p: MeshKey, q: MeshKey) -> Option<ValueKey> {
-        self.edges.get(&edge_key(p, q)).copied()
     }
     fn contains_node(&self, n: MeshKey) -> bool {
         match n {
@@ -121,18 +112,10 @@ impl WireGraph {
             MeshKey::Conn(k) => self.conns.get(&k).is_some_and(|n| !n.is_empty()),
         }
     }
-    fn contains_edge(&self, p: MeshKey, q: MeshKey) -> bool {
-        self.edges.contains_key(&edge_key(p, q))
-    }
-    fn add_edge(&mut self, pk: MeshKey, qk: MeshKey, v: ValueKey) -> bool {
-        use std::collections::hash_map::Entry;
-
-        if pk == qk {
+    fn add_edge(&mut self, pk: MeshKey, qk: MeshKey, vf: &mut impl ValueFinalizer) -> bool {
+        if pk == qk || self.components.contains_edge(pk, qk) {
             return false;
         }
-        let Entry::Vacant(e) = self.edges.entry(edge_key(pk, qk)) else {
-            return false;
-        };
 
         let succ = match (pk, qk) {
             (MeshKey::Conn(c1), MeshKey::Conn(c2)) => {
@@ -153,35 +136,37 @@ impl WireGraph {
         };
 
         if succ {
-            e.insert(v);
+            assert!(self.components.insert_edge(pk, qk, VFAggHandler(vf)));
         }
         succ
     }
-    fn remove_edge(&mut self, pk: MeshKey, qk: MeshKey) -> Option<ValueKey> {
-        let k = self.edges.remove(&edge_key(pk, qk))?;
-        // If removal was successful, perform removal in auxilliary data structures:
-        match (pk, qk) {
-            (MeshKey::Joint(p), MeshKey::Joint(q)) => {
-                let w = Wire::from_endpoints(p, q).expect("wire should exist");
-                assert!(self.ranges.remove_wire(w), "wire should exist");
-            },
-            (MeshKey::Joint(p), MeshKey::Conn(c)) | (MeshKey::Conn(c), MeshKey::Joint(p)) => {
-                self.ranges.update_node_data(p, |n| vecset_remove(n, &c))
-                    .expect("connection should exist");
-
-                let conns = self.conns.get_mut(&c).expect("connection should exist");
-                vecset_remove(conns, &p.into());
-            },
-            (MeshKey::Conn(c1), MeshKey::Conn(c2)) => {
-                let [Some(v1), Some(v2)] = self.conns.get_disjoint_mut([&c1, &c2]) else {
-                    panic!("connection should exist");
-                };
-
-                vecset_remove(v1, &c2.into());
-                vecset_remove(v2, &c1.into());
-            },
-        };
-        Some(k)
+    fn remove_edge(&mut self, pk: MeshKey, qk: MeshKey, vf: &mut impl ValueFinalizer) -> bool {
+        let succ = self.components.remove_edge(pk, qk, VFAggHandler(vf));
+        if succ {
+            // If removal was successful, perform removal in auxilliary data structures:
+            match (pk, qk) {
+                (MeshKey::Joint(p), MeshKey::Joint(q)) => {
+                    let w = Wire::from_endpoints(p, q).expect("wire should exist");
+                    assert!(self.ranges.remove_wire(w), "wire should exist");
+                },
+                (MeshKey::Joint(p), MeshKey::Conn(c)) | (MeshKey::Conn(c), MeshKey::Joint(p)) => {
+                    self.ranges.update_node_data(p, |n| vecset_remove(n, &c))
+                        .expect("connection should exist");
+    
+                    let conns = self.conns.get_mut(&c).expect("connection should exist");
+                    vecset_remove(conns, &p.into());
+                },
+                (MeshKey::Conn(c1), MeshKey::Conn(c2)) => {
+                    let [Some(v1), Some(v2)] = self.conns.get_disjoint_mut([&c1, &c2]) else {
+                        panic!("connection should exist");
+                    };
+    
+                    vecset_remove(v1, &c2.into());
+                    vecset_remove(v2, &c1.into());
+                },
+            };
+        }
+        succ
     }
     /// Tries to split the wire facing the specified horizontality
     /// at the point of where `c` is.
@@ -192,10 +177,9 @@ impl WireGraph {
         if let Some(w) = self.ranges.split_wire(horizontal, c) {
             let [p, q] = w.endpoints();
 
-            // Update edge value:
-            let v = self.edges.remove(&edge_key(p.into(), q.into())).expect("wire pq to exist");
-            self.edges.insert(edge_key(p.into(), c.into()), v);
-            self.edges.insert(edge_key(c.into(), q.into()), v);
+            assert!(self.components.insert_edge(p.into(), c.into(), InertHandle::new()));
+            assert!(self.components.insert_edge(c.into(), q.into(), InertHandle::new()));
+            assert!(self.components.remove_edge(p.into(), q.into(), InertHandle::new()));
         }
     }
     /// Performs a join at the given coord,
@@ -205,42 +189,10 @@ impl WireGraph {
         if let Some(w) = self.ranges.join_wire(c) {
             let [p, q] = w.endpoints();
 
-            let vl = self.edges.remove(&edge_key(p.into(), c.into())).expect("wire pc to exist");
-            let vr = self.edges.remove(&edge_key(c.into(), q.into())).expect("wire cq to exist");
-            debug_assert_eq!(vl, vr, "keys in wire should've been the same");
-            self.edges.insert(edge_key(p.into(), q.into()), vl);
+            assert!(self.components.insert_edge(p.into(), q.into(), InertHandle::new()));
+            assert!(self.components.remove_edge(p.into(), c.into(), InertHandle::new()));
+            assert!(self.components.remove_edge(c.into(), q.into(), InertHandle::new()));
         }
-    }
-
-    /// Replaces the [`ValueKey`] of all wires connecting to the Coord
-    /// with the specified flood key.
-    /// 
-    /// All wires with a path to the coordinate that are not of the flood key
-    /// are replaced with the flood key.
-    /// 
-    /// This returns the set of keys which were traversed.
-    fn flood_fill<K: Copy + Into<MeshKey>>(&mut self, entry_points: &[K], flood_key: ValueKey) -> Vec<MeshKey> {
-        let mut frontier: Vec<MeshKey> = entry_points.iter()
-            .map(|&c| c.into())
-            .collect();
-        let mut consumed = 0;
-
-        while consumed < frontier.len() {
-            let k = frontier[consumed];
-            consumed += 1;
-
-            for n in ws_neighbors(&self.ranges, &self.conns, k) {
-                let key = self.edges.get_mut(&edge_key(k, n))
-                    .expect("expected neighbors to have connecting edge");
-
-                if key != &flood_key {
-                    *key = flood_key;
-                    frontier.push(n);
-                }
-            }
-        }
-
-        frontier
     }
 }
 enum WSNeighbors<'a> {
@@ -284,7 +236,50 @@ pub trait ValueFinalizer {
     /// Connects the specified ports into the value key.
     fn connect(&mut self, key: ValueKey, ports: &[MeshKey]);
 }
+impl<F: ValueFinalizer> ValueFinalizer for &mut F {
+    fn gen_key(&mut self) -> ValueKey {
+        (**self).gen_key()
+    }
+    fn delete_key(&mut self, k: ValueKey) {
+        (**self).delete_key(k);
+    }
+    fn update_key(&mut self, k: ValueKey) {
+        (**self).update_key(k);
+    }
+    fn join(&mut self, into: ValueKey, keys: &[ValueKey]) {
+        (**self).join(into, keys);
+    }
+    fn connect(&mut self, key: ValueKey, ports: &[MeshKey]) {
+        (**self).connect(key, ports);
+    }
+}
+struct VFAggHandler<F>(F);
+impl<F: ValueFinalizer> AggHandle for VFAggHandler<F> {
+    type Node = MeshKey;
+    type Agg = ValueKey;
 
+    fn create(&mut self) -> Self::Agg {
+        self.0.gen_key()
+    }
+    fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg {
+        self.0.join(left, &[right]);
+        left
+    }
+
+    fn split(
+        &mut self,
+        a: Self::Agg,
+        split_off: impl IntoIterator<Item = Self::Node>,
+    ) -> (Self::Agg, Self::Agg) {
+        let b = self.0.gen_key();
+        self.0.connect(b, &split_off.into_iter().collect::<Vec<_>>());
+        (a, b)
+    }
+
+    fn delete(&mut self, a: Self::Agg) {
+        self.0.delete_key(a);
+    }
+}
 /// The connection of wires in a circuit.
 #[derive(Debug, Default)]
 pub struct WireSet {
@@ -296,25 +291,14 @@ impl WireSet {
     /// 
     /// This is `None` if the coordinate is not connected to a wire.
     pub fn find_key<K: Into<MeshKey>>(&self, key: K) -> Option<ValueKey> {
-        let mut edges = self.graph.edges(key.into())
-            .map(|(_, _, k)| k);
-        let next = edges.next();
-
-        debug_assert!(
-            next.is_none_or(|next| edges.all(|k| next == k)),
-            "Mesh should only have one key"
-        );
-
-        next
+        self.graph.find_key(key.into())
     }
-
     /// Finds the [`ValueKey`] corresponding to a given wire.
     /// 
     /// This is `None` if the wire is not present on the graph.
     /// The two endpoints must be joints (i.e., the specified wire cannot be a subwire).
     pub fn find_key_of_wire(&self, w: Wire) -> Option<ValueKey> {
-        let [p, q] = w.endpoints();
-        self.graph.edge_weight(p.into(), q.into())
+        self.graph.find_key(w.endpoints()[0].into())
     }
 
     /// Splits all wires at a given coord.
@@ -333,7 +317,7 @@ impl WireSet {
     /// 
     /// If this function returns None, the wire could not be added.
     /// Otherwise, this function returns the value key of the new wire.
-    pub fn add_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
+    pub fn add_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
         let [p, q] = w.endpoints();
 
         let p = self.graph.ranges.parallel_wires_at(p, w.horizontal())
@@ -342,7 +326,7 @@ impl WireSet {
             .unwrap_or(p);
         
         if p >= q {
-            return None;
+            return false;
         }
 
         let q = self.graph.ranges.parallel_wires_at(q, w.horizontal())
@@ -354,51 +338,20 @@ impl WireSet {
         self.graph.split_at(!w.horizontal, q);
 
         // p, q now only encompasses the empty space
-        // Delete each wire in the range.
         let w = Wire::from_endpoints(p, q).expect("wire should exist");
-        let removed_wires: Vec<_> = self.graph.ranges
-            .parallel_overlapping_wires(w)
-            .collect();
         
-        for w in removed_wires {
-            let [p, q] = w.endpoints();
-            let result = self.graph.remove_edge(p.into(), q.into());
-            assert!(result.is_some(), "Wire should've been removed");
-        }
-
-        // Get all the intersections and keys.
-        // Note that after wire removal, some of the intersection points may disappear.
-        //     In this case, we'll remove the intersections later,
-        //     but we should ensure we have all the keys.
+        // Get all the intersections.
         let ix_points: Vec<_> = [p].into_iter()
             .chain(self.graph.ranges.coords_intersecting_wire(w).filter(|&c| c != p && c != q))
             .chain([q])
             .collect();
         
-        let mut ix_keys: Vec<_> = ix_points.iter()
-            .filter_map(|&p| self.find_key(p))
-            .collect();
-        ix_keys.sort();
-        ix_keys.dedup();
-
-        // Update keys for all joining wires.
-        let (fill_key, rest_keys) = match ix_keys.split_first() {
-            Some((&m, rest)) => (m, rest),
-            None => (vf.gen_key(), &[][..])
-        };
-        self.graph.flood_fill(&ix_points, fill_key);
-        vf.join(fill_key, rest_keys);
-
-        // Add the wire, split it, and check if the edges need to be joined.
         for &[l, r] in ix_points.array_windows() {
-            let added = self.graph.add_edge(l.into(), r.into(), fill_key);
-            debug_assert!(added);
+            self.graph.add_edge(l.into(), r.into(), vf);
+            self.graph.join_at(l);
         }
-
-        self.graph.join_at(p);
         self.graph.join_at(q);
-        
-        Some(fill_key)
+        true
     }
     
     /// Adds a port to the graph, connecting some coordinate to the port.
@@ -407,24 +360,13 @@ impl WireSet {
     ///
     /// If addition was not possible (e.g., if edge already exists or if port already exists as a node),
     /// this returns None. Otherwise, this returns the value key of the new port.
-    pub fn add_port(&mut self, c: Coord, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
-        let port = (key, index).into();
-
-        if self.graph.contains_node(port) {
-            return None;
+    pub fn add_port(&mut self, c: Coord, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> bool {
+        let succ = self.graph.add_edge(c.into(), (key, index).into(), vf);
+        if succ {
+            // If point is in middle of wire, split it
+            self.split_all_at(c);
         }
-
-        if self.graph.contains_edge(c.into(), port) {
-            return None;
-        }
-
-        self.split_all_at(c); // If point is in middle of wire, split it
-        
-        let vk = self.find_key(c).unwrap_or_else(|| vf.gen_key());
-        self.graph.add_edge(c.into(), port, vk);
-        vf.connect(vk, &[port]);
-
-        Some(vk)
+        succ
     }
 
     /// Adds a tunnel to the graph, connecting its port at some coordinate to the tunnel label.
@@ -434,22 +376,8 @@ impl WireSet {
     /// 
     /// If addition was not possible (e.g., if edge already exists),
     /// this returns None. Otherwise, this returns the value key of the tunnel.
-    pub fn add_tunnel(&mut self, c: Coord, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> Option<ValueKey> {
-        let port_key = self.add_port(c, key, 0, vf)?;
-
-        // If the tunnel already has a key that doesn't match the port's key,
-        // convert the port's mesh to the tunnel key.
-        let edge_key = match self.find_key(tunnel) {
-            Some(tunnel_key) if tunnel_key != port_key => {
-                self.graph.flood_fill(&[c], tunnel_key);
-                vf.join(tunnel_key, &[port_key]);
-                tunnel_key
-            },
-            _ => port_key,
-        };
-
-        self.graph.add_edge((key, 0).into(), tunnel.into(), edge_key);
-        Some(edge_key)
+    pub fn add_tunnel(&mut self, c: Coord, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
+        self.add_port(c, key, 0, vf) && self.graph.add_edge((key, 0).into(), tunnel.into(), vf)
     }
 
     /// Removes the wire from the graph.
@@ -469,48 +397,15 @@ impl WireSet {
         let removed: Vec<_> = self.graph.ranges
             .parallel_overlapping_wires(w)
             .collect();
+        
         // Nothing to remove, so no need to continue:
         if removed.is_empty() {
             return false;
         }
-
-        let mut deleted_keys: HashSet<_> = removed.iter()
-            .map(|w| w.endpoints())
-            .map(|[p, q]| {
-                self.graph.remove_edge(p.into(), q.into())
-                    .expect("key should have been deleted")
-            })
-            .collect();
-
-        // We split all meshes that are now disconnected due to the wire removal.
-        let mut coords: Vec<_> = self.graph.ranges.coords_intersecting_wire(w).collect();
-        while let Some(c) = coords.pop() {
-            let k = self.find_key(c)
-                .expect("coordinate should have an assigned key");
-            
-            // Keep the key if a mesh for it still exists.
-            // If we try to keep more than once, we must split,
-            // since the mesh has now broken apart.
-            if !deleted_keys.remove(&k) {
-                let nk = vf.gen_key();
-                let reach = self.graph.flood_fill(&[c], nk);
-                vf.connect(nk, &reach);
-            } else {
-                // Remove coords from this component that we shouldn't traverse later:
-                let group_set: HashSet<_> = 
-                    bfs_reach(c.into(), |&mk| self.graph.neighbors(mk))
-                        .collect();
-                coords.retain(|&c| !group_set.contains(&c.into()));
-            }
-        }
-
-        // Delete keys which are no longer connected.
-        for k in deleted_keys {
-            vf.delete_key(k);
-        }
-        // Join any wires that no longer need to be split.
         for w in removed {
             let [l, r] = w.endpoints();
+
+            assert!(self.graph.remove_edge(l.into(), q.into(), vf));
             self.graph.join_at(l);
             self.graph.join_at(r);
         }
@@ -533,16 +428,15 @@ impl WireSet {
         };
         debug_assert!(it.next().is_none(), "Function port should only have 1 neighbor");
 
-        let Some(k) = self.graph.remove_edge(port, c.into()) else {
+        if !self.graph.remove_edge(port, c.into(), vf) {
             return false;
-        };
+        }
         debug_assert!(!self.graph.contains_node(port), "Function port should no longer exist");
 
-        match self.graph.contains_node(c.into()) {
-            // Disconnect means key needs to be updated.
-            true => vf.update_key(k),
-            // If coord no longer exists, key cannot exist.
-            false => vf.delete_key(k),
+        if let Some(k) = self.find_key(c) {
+            // Port was disconnected from some mesh,
+            // so we will need to update that mesh.
+            vf.update_key(k);
         }
 
         self.graph.join_at(c);
@@ -555,21 +449,8 @@ impl WireSet {
     #[must_use]
     pub fn remove_tunnel(&mut self, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
         let port = (key, 0).into();
-        if self.graph.remove_edge(port, tunnel.into()).is_none() {
+        if !self.graph.remove_edge(port, tunnel.into(), vf) {
             return false;
-        }
-
-        // If other tunnels with the label still exist, the port's mesh might be disconnected from them.
-        // Check they are connected (e.g., traversal hits the tunnel) and split if not.
-        if self.graph.contains_node(tunnel.into()) {
-            let connected = bfs_reach(port, |&mk| self.graph.neighbors(mk))
-                .any(|mk| mk == tunnel.into());
-
-            if !connected {
-                let nk = vf.gen_key();
-                let reach = self.graph.flood_fill(&[port], nk);
-                vf.connect(nk, &reach);
-            }
         }
 
         self.remove_port(key, 0, vf)
@@ -591,16 +472,20 @@ impl WireSet {
     /// Gets all of the wires in the set and their associated value keys.
     pub fn wire_values_iter(&self) -> impl Iterator<Item=(Wire, ValueKey)> {
         self.graph.all_edges()
-            .filter_map(|(m1, m2, vk)| match (m1, m2) {
-                (MeshKey::Joint(p), MeshKey::Joint(q)) => Some((Wire::from_endpoints(p, q).unwrap(), vk)),
-                _ => None
+            .flat_map(|(edges, vk)| {
+                edges.into_iter()
+                    .filter_map(|(m1, m2)| match (m1, m2) {
+                        (MeshKey::Joint(p), MeshKey::Joint(q)) => Some(Wire::from_endpoints(p, q).unwrap()),
+                        _ => None
+                    })
+                    .map(move |w| (w, vk))
             })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeSet, HashMap};
+    use std::collections::{BTreeSet, HashMap, HashSet};
 
     use slotmap::SlotMap;
 

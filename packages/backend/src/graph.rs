@@ -1,4 +1,4 @@
-use std::collections::hash_map::Entry;
+use std::collections::hash_map::{Entry, Keys};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -93,7 +93,7 @@ impl ImplicitTreap {
         })
     }
     /// Returns an iterator of all keys connected to this one.
-    fn connected_iter(&self, target: ITKey) -> impl Iterator<Item = ITKey> {
+    fn component_iter(&self, target: ITKey) -> impl Iterator<Item = ITKey> {
         self.subtree_iter(self.find_root(target))
     }
 
@@ -296,7 +296,7 @@ impl<R> std::fmt::Debug for ImplicitTreap<R> {
     }
 }
 
-trait AggHandle {
+pub trait AggHandle {
     type Node;
     type Agg;
     fn create(&mut self) -> Self::Agg;
@@ -330,6 +330,33 @@ impl<A: AggHandle> AggHandle for &mut A {
 
     fn delete(&mut self, a: Self::Agg) {
         (**self).delete(a);
+    }
+}
+pub(crate) struct InertHandle<N, A>(std::marker::PhantomData<(N, A)>);
+impl<N, A> InertHandle<N, A> {
+    pub fn new() -> Self {
+        InertHandle(Default::default())
+    }
+}
+impl<N, A> AggHandle for InertHandle<N, A> {
+    type Node = N;
+    type Agg = A;
+
+    fn create(&mut self) -> Self::Agg {
+        panic!("no new aggregate should be created")
+    }
+    fn merge(&mut self, _: Self::Agg, _: Self::Agg) -> Self::Agg {
+        panic!("no aggregates should be merged")
+    }
+    fn split(
+        &mut self,
+        _: Self::Agg,
+        _: impl IntoIterator <Item = Self::Node>,
+    ) -> (Self::Agg, Self::Agg) {
+        panic!("no aggregates should be split")
+    }
+    fn delete(&mut self, _: Self::Agg) {
+        panic!("no aggregates should be deleted")
     }
 }
 struct BiMap<L: Hash + Eq + Copy, R: Key> {
@@ -372,6 +399,9 @@ impl<L: Hash + Eq + Copy, R: Key> BiMap<L, R> {
     fn contains_left(&self, k: L) -> bool {
         self.left.contains_key(&k)
     }
+    fn keys_left(&self) -> Keys<'_, L, R> {
+        self.left.keys()
+    }
 }
 impl<L: Hash + Eq + Copy, R: Key> Default for BiMap<L, R> {
     fn default() -> Self {
@@ -388,6 +418,15 @@ impl<L: Hash + Eq + Copy, R: Key> std::ops::Index<L> for BiMap<L, R> {
         &self.left[&index]
     }
 }
+impl<L: Hash + Eq + Copy + std::fmt::Debug, R: Key + std::fmt::Debug> std::fmt::Debug
+    for BiMap<L, R>
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.left.fmt(f)
+    }
+}
+
+#[derive(Debug)]
 struct EulerTourTree<N: Hash + Eq + Copy, A> {
     treap: ImplicitTreap,
     link: BiMap<(N, N), ITKey>,
@@ -424,8 +463,9 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         N: Debug,
         H: AggHandle<Agg = A>,
     {
-        assert_ne!(p, q, "cannot insert edge between same nodes");
-        // Edge already exists.
+        if p == q {
+            return Err(InsertErr::SameNodes);
+        }
         if self.link.contains_left((p, q)) {
             return Err(InsertErr::EdgeExists);
         }
@@ -461,8 +501,9 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
-        assert_ne!(p, q, "cannot remove edge between same nodes");
-
+        if p == q {
+            return None;
+        }
         let e0 = self.link.remove_left((p, q))?;
         let e1 = self
             .link
@@ -511,12 +552,25 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         self.agg.get_mut(self.get_root(p)?)
     }
 
-    fn connected_nodes(&self, p: N) -> impl IntoIterator<Item = N> {
+    fn component_nodes(&self, p: N) -> impl Iterator<Item = N> {
         let pk = self.link[(p, p)];
         self.treap
-            .connected_iter(pk)
+            .component_iter(pk)
             .map(|k| self.link.right[k])
             .filter_map(|(l, r)| (l == r).then_some(l))
+    }
+    fn component_edges(&self, p: N) -> impl Iterator<Item = (N, N)>
+        where N: Ord
+    {
+        let pk = self.link[(p, p)];
+        self.treap
+            .component_iter(pk)
+            .map(|k| self.link.right[k])
+            .filter(|(l, r)| l < r)
+    }
+
+    fn contains_edge(&self, p: N, q: N) -> bool {
+        self.link.contains_left((p, q))
     }
 }
 impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
@@ -530,6 +584,7 @@ impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
 }
 
 enum InsertErr {
+    SameNodes,
     EdgeExists,
     AlreadyConnected,
 }
@@ -582,7 +637,7 @@ where
             [Some(l), Some(r)] => {
                 let (la, ra) = self
                     .handle
-                    .split(agg, self.ett.connected_nodes(self.edge[R]));
+                    .split(agg, self.ett.component_nodes(self.edge[R]));
                 self.ett.agg.insert(l, la);
                 self.ett.agg.insert(r, ra);
             }
@@ -590,7 +645,7 @@ where
 
         true
     }
-    fn split(mut self) -> bool {
+    pub fn split(mut self) -> bool {
         self.ref_split()
     }
 
@@ -630,7 +685,7 @@ where
 struct DGAggHandle<A>(A);
 impl<A: AggHandle<Node: Hash + Eq>> AggHandle for DGAggHandle<A> {
     type Node = A::Node;
-    type Agg = (HashSet<(Self::Node, Self::Node)>, A::Agg);
+    type Agg = (HashSet<[Self::Node; 2]>, A::Agg);
 
     fn create(&mut self) -> Self::Agg {
         (HashSet::default(), self.0.create())
@@ -655,7 +710,7 @@ impl<A: AggHandle<Node: Hash + Eq>> AggHandle for DGAggHandle<A> {
         // Each edge will either be (L, L), (L, R), or (R, R).
         // The (L, R) case is excluded by the above, so we can extract
         // by finding nodes which were split off.
-        let rm = lm.extract_if(|(p, _)| split_off.contains(p)).collect();
+        let rm = lm.extract_if(|[p, _]| split_off.contains(p)).collect();
         let (la, ra) = self.0.split(a, split_off);
 
         ((lm, la), (rm, ra))
@@ -665,25 +720,30 @@ impl<A: AggHandle<Node: Hash + Eq>> AggHandle for DGAggHandle<A> {
         self.0.delete(a.1)
     }
 }
-struct DynGraph<N: Hash + Eq + Copy, A> {
-    inner: EulerTourTree<N, (HashSet<(N, N)>, A)>,
+
+fn edge_key<K: Ord>(p: K, q: K) -> [K; 2] {
+    if p <= q { [p, q] } else { [q, p] }
 }
-impl<N: Hash + Eq + Copy, A> DynGraph<N, A> {
-    fn new() -> Self {
+#[derive(Debug)]
+pub struct DynGraph<N: Hash + Eq + Copy, A> {
+    inner: EulerTourTree<N, (HashSet<[N; 2]>, A)>,
+}
+impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
+    pub fn new() -> Self {
         Self::default()
     }
 
-    fn connected(&mut self, p: N, q: N) -> bool {
+    pub fn connected(&mut self, p: N, q: N) -> bool {
         self.inner.connected(p, q)
     }
-    fn insert_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
+    pub fn insert_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
         match self.inner.insert_edge(p, q, DGAggHandle(handle)) {
             Ok(()) => true,
-            Err(InsertErr::EdgeExists) => false,
+            Err(InsertErr::SameNodes | InsertErr::EdgeExists) => false,
             Err(InsertErr::AlreadyConnected) => {
                 let extra = &mut self
                     .inner
@@ -691,11 +751,11 @@ impl<N: Hash + Eq + Copy, A> DynGraph<N, A> {
                     .expect("expected agg for existing tree")
                     .0;
 
-                extra.insert((p, q)) && extra.insert((q, p))
+                extra.insert(edge_key(p, q))
             }
         }
     }
-    fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
+    pub fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
@@ -705,14 +765,13 @@ impl<N: Hash + Eq + Copy, A> DynGraph<N, A> {
         };
 
         let mut extras = std::mem::take(&mut rh.get_agg_mut().0);
-        let merger = extras.iter().find(|&&(p, q)| rh.replace(p, q)).copied();
+        let merger = extras.iter().find(|&&[p, q]| rh.replace(p, q)).copied();
 
-        if let Some((p, q)) = merger {
+        if let Some(e @ [p, _]) = merger {
             // Replace succeeded, update and put extras back:
             drop(rh);
 
-            extras.remove(&(p, q));
-            extras.remove(&(q, p));
+            extras.remove(&e);
             self.inner
                 .get_agg_mut(p)
                 .expect("aggregate for newly created tree to exist")
@@ -726,8 +785,30 @@ impl<N: Hash + Eq + Copy, A> DynGraph<N, A> {
         true
     }
 
-    fn connected_nodes(&self, p: N) -> impl IntoIterator<Item = N> {
-        self.inner.connected_nodes(p)
+    pub fn component_nodes(&self, p: N) -> impl Iterator<Item = N> {
+        self.inner.component_nodes(p)
+    }
+
+    pub fn get_agg(&self, p: N) -> Option<&A> {
+        Some(&self.inner.get_agg(p)?.1)
+    }
+    pub fn get_agg_mut(&mut self, p: N) -> Option<&mut A> {
+        Some(&mut self.inner.get_agg_mut(p)?.1)
+    }
+
+    pub fn contains_edge(&self, p: N, q: N) -> bool {
+        self.inner.contains_edge(p, q) || self.inner.get_agg(p).unwrap().0.contains(&edge_key(p, q))
+    }
+
+    pub fn all_edges(&self) -> impl Iterator<Item = (Vec<(N, N)>, &A)> {
+        self.inner.agg.iter()
+            .map(|(k, (extra, agg))| {
+                let edges = self.inner.component_edges(self.inner.link.right[k].0)
+                    .chain(extra.iter().map(|&p| p.into()))
+                    .collect();
+
+                (edges, agg)
+            })
     }
 }
 impl<N: Hash + Eq + Copy, A> Default for DynGraph<N, A> {

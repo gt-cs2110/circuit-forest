@@ -257,14 +257,18 @@ impl MiddleCircuit<'_> {
             // Add tunnel to wire set:
                 let &[coord] = props.ports.as_slice() else { unreachable!("Tunnel should have 1 port") };
                 let sym = tunnel_interner.add_ref(&props.label);
-                wires.add_tunnel(coord, key, sym, &mut finalizer)
-                    .expect("Expected tunnel addition to be successful");
+                assert!(
+                    wires.add_tunnel(coord, key, sym, &mut finalizer),
+                    "Expected tunnel addition to be successful"
+                );
             }
         } else {
             // Add port to wire set:
             for (index, &c) in props.ports.iter().enumerate() {
-                wires.add_port(c, key, index, &mut finalizer)
-                    .expect("Expected port addition to be successful");
+                assert!(
+                    wires.add_port(c, key, index, &mut finalizer),
+                    "Expected port addition to be successful"
+                );
             }
         }
     }
@@ -343,7 +347,7 @@ impl MiddleCircuit<'_> {
             components
         };
 
-        wires.add_wire(w, &mut finalizer).is_some()
+        wires.add_wire(w, &mut finalizer)
     }
 
     /// Removes a wire to the circuit and updates the circuit
