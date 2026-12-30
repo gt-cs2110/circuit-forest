@@ -150,15 +150,15 @@ impl CircuitState {
                                 .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
                                 .map(|&p| self.get_port_value(p));
                             // Find value and short circuit status
-                            let (result, occupied) = feed_it.fold(
-                                (bitarr![Z; s], Some(0)),
-                                |(array, m_occupied), current| (
+                            let (result, short) = feed_it.fold(
+                                (bitarr![Z; s], false),
+                                |(array, short), current| (
                                     array.join(current),
-                                    m_occupied.and_then(|occupied| current.short_circuits(occupied))
+                                    short || array.shorts_on(current)
                                 )
                             );
 
-                            if occupied.is_none() {
+                            if short {
                                 self[node].add_issue(ValueIssue::ShortCircuit);
                             }
                             result
