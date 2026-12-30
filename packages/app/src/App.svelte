@@ -7,12 +7,12 @@
     import StatusBar from "./components/panels/StatusBar.svelte";
     import Tabs from "./components/panels/Tabs.svelte";
     import { editor } from "./lib/editor.svelte";
+    import { commitFocused } from "./lib/focus";
     import { onMenu } from "./lib/menu";
     import { flyAndScale } from "./lib/transitions";
 
     function runFileAction(action: "open" | "save") {
-        // Commits any text being edited so that it's included in the file.
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        commitFocused();
         if (action === "open") editor.open();
         else editor.save();
     }

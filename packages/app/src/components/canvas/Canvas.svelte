@@ -12,6 +12,7 @@
     import { DOT_RADIUS, GRID_SIZE, LABEL_GAP } from "@/lib/consts";
     import { junctions, valueColor } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
+    import { commitFocused } from "@/lib/focus";
     import {
         boundsOf,
         directions,
@@ -98,7 +99,7 @@
     function handlePointerDownCapture(e: PointerEvent) {
         pointer = toPixels(e);
         // commit any text being edited before the selection changes. sneaky bug
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        commitFocused();
 
         if (gesture) {
             e.stopPropagation();

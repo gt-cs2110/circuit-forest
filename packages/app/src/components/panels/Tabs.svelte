@@ -3,6 +3,7 @@
     import type { CircuitId } from "circuitsim-wasm";
     import { tick } from "svelte";
     import { editor } from "@/lib/editor.svelte";
+    import { commitFocused } from "@/lib/focus";
     import HorizontalScroll from "../layout/HorizontalScroll.svelte";
 
     function reveal(current: boolean) {
@@ -22,7 +23,11 @@
         const tab = e.currentTarget.parentElement!;
         return e.clientX - tab.parentElement!.getBoundingClientRect().left;
     }
-    function handlePointerDown(e: PointerEvent & { currentTarget: HTMLElement }, index: number) {
+    function handlePointerDown(
+        e: PointerEvent & { currentTarget: HTMLElement },
+        id: CircuitId,
+        index: number,
+    ) {
         if (e.button !== 0) return;
         const list = e.currentTarget.parentElement!.parentElement!;
         const start = list.getBoundingClientRect().left;
@@ -33,19 +38,16 @@
         });
         e.currentTarget.setPointerCapture(e.pointerId);
         press = { index, x: positionInList(e), edges };
+
+        commitFocused();
+        editor.show(id);
     }
-    async function handlePointerMove(
-        e: PointerEvent & { currentTarget: HTMLElement },
-        id: CircuitId,
-    ) {
+    async function handlePointerMove(e: PointerEvent & { currentTarget: HTMLElement }) {
         if (!press) return;
         const { index: from, x, edges } = press;
         const button = e.currentTarget;
         const moved = positionInList(e) - x;
-        if (!drag) {
-            if (Math.abs(moved) < DRAG_THRESHOLD) return;
-            editor.show(id);
-        }
+        if (!drag && Math.abs(moved) < DRAG_THRESHOLD) return;
 
         const { left, right } = edges[from];
         const delta = Math.min(
@@ -102,8 +104,8 @@
                     aria-current={current}
                     class="h-full cursor-pointer px-6"
                     onclick={() => editor.show(circuit.id)}
-                    onpointerdown={(e) => handlePointerDown(e, i)}
-                    onpointermove={(e) => handlePointerMove(e, circuit.id)}
+                    onpointerdown={(e) => handlePointerDown(e, circuit.id, i)}
+                    onpointermove={handlePointerMove}
                     onpointerup={() => handlePointerUp(circuit.id)}
                     onpointercancel={stopDrag}
                 >
