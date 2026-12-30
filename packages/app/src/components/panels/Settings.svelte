@@ -64,7 +64,8 @@
                 value={settings.interfaceScale}
                 columns={3}
                 onselect={(scale) =>
-                    settings.setInterfaceScale(scale).catch((e) => editor.showError(e))}
+                    settings.setInterfaceScale(scale).catch((e) => editor.showError(e))
+                }
             />
         </div>
     {/if}

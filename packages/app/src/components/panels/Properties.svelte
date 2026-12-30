@@ -123,7 +123,8 @@
             value={kind.value}
             columns={3}
             onselect={(kind) =>
-                editor.updateSelectedProps((p) => (p.type === "Gate" ? { ...p, kind } : p))}
+                editor.updateSelectedProps((p) => (p.type === "Gate" ? { ...p, kind } : p))
+            }
         />
     {/if}
     {#if bitsize}
@@ -142,7 +143,8 @@
             min={1}
             max={6}
             oncommit={(selsize) =>
-                editor.updateSelectedProps((p) => ("selsize" in p ? { ...p, selsize } : p))}
+                editor.updateSelectedProps((p) => ("selsize" in p ? { ...p, selsize } : p))
+            }
         />
     {/if}
     {#if inputs}
@@ -152,7 +154,8 @@
             min={2}
             max={8}
             oncommit={(n_inputs) =>
-                editor.updateSelectedProps((p) => ("n_inputs" in p ? { ...p, n_inputs } : p))}
+                editor.updateSelectedProps((p) => ("n_inputs" in p ? { ...p, n_inputs } : p))
+            }
         />
     {/if}
     {#if orientation}
@@ -161,7 +164,8 @@
             options={orientations}
             value={orientation.value}
             onselect={(orientation) =>
-                editor.updateSelectedProps((p) => ("orientation" in p ? { ...p, orientation } : p))}
+                editor.updateSelectedProps((p) => ("orientation" in p ? { ...p, orientation } : p))
+            }
         />
     {/if}
     {#if handedness}
@@ -170,7 +174,8 @@
             options={handednesses}
             value={handedness.value}
             onselect={(handedness) =>
-                editor.updateSelectedProps((p) => ("handedness" in p ? { ...p, handedness } : p))}
+                editor.updateSelectedProps((p) => ("handedness" in p ? { ...p, handedness } : p))
+            }
         />
     {/if}
     {#if decimal && binary}

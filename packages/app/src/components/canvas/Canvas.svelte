@@ -383,9 +383,9 @@
             {const selected = $derived(editor.viewport.components.has(id))}
             {const moved = $derived(selected ? delta : null)}
             <g
-                transform={moved
-                    ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
-                    : undefined}
+                transform={
+                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
+                }
             >
                 {#if moved}{@render body(component)}{/if}
                 {#if selected}
@@ -419,9 +419,9 @@
             {const selected = $derived(editor.viewport.wires.has(wireId(segment)))}
             {const moved = $derived(selected ? delta : null)}
             <g
-                transform={moved
-                    ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
-                    : undefined}
+                transform={
+                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
+                }
             >
                 {#if selected}{@render line(segment, "var(--color-primary)", 5)}{/if}
                 {#if moved}{@render line(segment, valueColor(value), 2)}{/if}
@@ -469,7 +469,7 @@
                 <g
                     opacity="0.5"
                     transform="translate({placingOrigin.x * GRID_SIZE} {placingOrigin.y *
-                        GRID_SIZE})"
+                    GRID_SIZE})"
                 >
                     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
                         <ComponentShape props={editor.placing} {bounds} />
