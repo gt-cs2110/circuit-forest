@@ -5,7 +5,7 @@
 //! - [`ValueState`]: The state of a value node (wire)
 //! - [`FunctionState`]: The state of a function node
 
-use std::collections::{HashMap, HashSet, VecDeque, hash_map};
+use std::collections::HashSet;
 use std::ops::{Index, IndexMut};
 
 use slotmap::{SecondaryMap, SparseSecondaryMap};
@@ -13,7 +13,7 @@ use slotmap::secondary::Entry;
 
 use crate::bitarray::{bitarr, BitArray, BitState};
 use crate::engine::{CircuitGraph, CircuitGraphMap, CircuitKey, FunctionKey, FunctionPort, ValueKey};
-use crate::engine::func::{Component, ComponentFn, PortBit, PortType, PortUpdate, RunContext};
+use crate::engine::func::{Component, ComponentFn, PortUpdate, RunContext};
 
 /// Issues which can occur to a value node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, strum::Display)]
@@ -260,68 +260,20 @@ impl CircuitState {
         start: ValueKey,
         batch: &mut SparseSecondaryMap<ValueKey, PropagationState>,
     ) -> Vec<ValueKey> {
-        fn get_bs(bitsize: Option<u8>) -> usize {
-            bitsize.map_or(0, usize::from)
-        }
-
-        // Find all value nodes connected through passive ports,
-        // assigning each bit of each value node an index which will be used in Union-Find.
-        // `offsets` goes from a ValueKey to where the bits of that
-        // ValueKey will start in the Union-Find array.
-        let mut offsets = HashMap::from([(start, 0)]);
-        let mut gates = HashSet::new();
-        let mut n_bits = get_bs(graph[start].bitsize);
-        {
-            // BFS
-            let mut nodes = VecDeque::from([start]);
-            while let Some(node) = nodes.pop_front() {
-                for p in &graph[node].links {
-                    if !graph.is_passive(*p) || !gates.insert(p.gate) { continue; }
-    
-                    for (props, link) in graph[p.gate].port_iter() {
-                        if props.ty == PortType::Passive
-                            && let Some(m) = link
-                            // Value nodes with mismatched bitsizes aren't part of a net.
-                            && let Some(bitsize) = graph[m].bitsize
-                            && let hash_map::Entry::Vacant(e) = offsets.entry(m)
-                        {
-                            e.insert(n_bits);
-                            n_bits += usize::from(bitsize);
-                            nodes.push_back(m);
-                        }
-                    }
-                }
-            }
-        }
-
-        // Group the bits which passive components connect into nets
-        let mut nets = UnionFind::new(n_bits);
-        for gate in gates {
-            let bit_index = |PortBit { index, bit }| {
-                graph[gate].links[index]
-                    .and_then(|n| offsets.get(&n))
-                    .map(|&offset| offset + usize::from(bit))
-            };
-            for (a, b) in graph[gate].func.passive_links() {
-                if let Some((a, b)) = Option::zip(bit_index(a), bit_index(b)) {
-                    nets.union(a, b);
-                }
-            }
-        }
-        let roots: Vec<_> = (0..n_bits).map(|b| nets.find(b)).collect();
+        let (ranges, roots) = graph.find_nets(start);
 
         // Resolve each net's value (forcing then normal driving)
         // root --> value
-        let mut net_states = vec![NetState::default(); n_bits];
+        let mut net_states = vec![NetState::default(); roots.len()];
         
         // If any of the nodes require recalculation, then recalculate entire net:
-        let should_recalc = offsets.keys()
+        let should_recalc = ranges.keys()
             .any(|&n| batch.get(n).is_some_and(|ps| ps.recalculate));
-        for &node in offsets.keys() {
+        for &node in ranges.keys() {
             let value = self.get_node_value(node);
 
             let mut drive = |value| {
-                for (&b, st) in std::iter::zip(&roots[offsets[&node]..], value) {
+                for (&b, st) in std::iter::zip(&roots[ranges[&node].clone()], value) {
                     net_states[b].drive(st);
                 }
             };
@@ -337,7 +289,7 @@ impl CircuitState {
         }
 
         // Update each value node from its nets
-        let updated = offsets.keys()
+        let updated = ranges.keys()
             .copied()
             .filter(|&node| {
                 self[node].clear_issues();
@@ -347,7 +299,7 @@ impl CircuitState {
                     force_pass: batch.get(node).is_some_and(|ps| ps.force_pass),
                 };
                 let (m_new_value, changed) = ps.run_update(self[node].value, || {
-                    let root_slice = &roots[offsets[&node]..offsets[&node] + get_bs(graph[node].bitsize)];
+                    let root_slice = &roots[ranges[&node].clone()];
                     
                     let result: BitArray = root_slice.iter().map(|&b| net_states[b].value).collect();
                     if root_slice.iter().any(|&b| net_states[b].short) {
@@ -365,7 +317,7 @@ impl CircuitState {
             .collect();
 
         // Remove the nodes we've already evaluated as a part of this netting process.
-        batch.retain(|n, _| !offsets.contains_key(&n));
+        batch.retain(|n, _| !ranges.contains_key(&n));
         updated
     }
 }
@@ -399,29 +351,6 @@ impl NetState {
         let (nv, short) = Self::join(self.value, st);
         self.value = nv;
         self.short |= short;
-    }
-}
-
-/// Disjoint set over `0..n`.
-struct UnionFind {
-    parent: Vec<usize>
-}
-impl UnionFind {
-    fn new(n: usize) -> Self {
-        Self { parent: (0..n).collect() }
-    }
-
-    fn find(&mut self, mut x: usize) -> usize {
-        while self.parent[x] != x {
-            self.parent[x] = self.parent[self.parent[x]];
-            x = self.parent[x];
-        }
-        x
-    }
-
-    fn union(&mut self, a: usize, b: usize) {
-        let (ra, rb) = (self.find(a), self.find(b));
-        self.parent[ra] = rb;
     }
 }
 
