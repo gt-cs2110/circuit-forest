@@ -9,7 +9,7 @@
         type Segment,
     } from "circuitsim-wasm";
     import { onMount } from "svelte";
-    import { DOT_RADIUS, GRID_SIZE, LABEL_GAP } from "@/lib/consts";
+    import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP } from "@/lib/consts";
     import { junctions, valueColor } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
@@ -38,7 +38,8 @@
               start: Point;
               end: Point;
               horizontalFirst: boolean;
-              from?: WireId;
+              /** what gets selected if the pointer doesn't move */
+              from: { wire: WireId } | { component: ComponentId };
               additive: boolean;
           };
 
@@ -46,8 +47,7 @@
     let gesture = $state.raw<Gesture | null>(null);
     /** Position in pixels */
     let pointer = $state.raw<Point | null>(null);
-    let hoveredWire = $state.raw<WireId | null>(null);
-    let hoveredPort = $state.raw<Point | null>(null);
+    let hovered = $state.raw<{ port: Point } | { wire: WireId } | null>(null);
 
     const scale = $derived(zoomScale(editor.zoomLevel));
     const cell = $derived(GRID_SIZE * scale);
@@ -79,17 +79,18 @@
 
     /** where a new wire would start from the hovered port or wire */
     const hoverPoint = $derived.by(() => {
-        if (!pointer || gesture || editor.placing) return null;
-        
-        // Ports and wires don't get a leave event if they're removed while the pointer is over them.
-        if (
-            hoveredPort &&
-            editor.view.components.some((c) => c.ports.some((p) => equal(p.position, hoveredPort!)))
-        ) {
-            return hoveredPort;
+        if (!hovered || !pointer || gesture || editor.placing) return null;
+
+        // Check that the hovered item wasn't removed
+        if ("port" in hovered) {
+            const { port } = hovered;
+            if (!editor.view.components.some((c) => c.ports.some((p) => equal(p.position, port))))
+                return null;
+            return port;
         }
-        if (!hoveredWire || editor.viewport.wires.has(hoveredWire)) return null;
-        if (!editor.view.wires.some((w) => wireId(w.segment) === hoveredWire)) return null;
+        const { wire } = hovered;
+        if (editor.viewport.wires.has(wire)) return null;
+        if (!editor.view.wires.some((w) => wireId(w.segment) === wire)) return null;
         return round(toGrid(pointer));
     });
 
@@ -130,7 +131,7 @@
     function startMove(e: PointerEvent) {
         startGesture(e, { type: "move", start: toGrid(toPixels(e)), delta: { x: 0, y: 0 } });
     }
-    function startWire(e: PointerEvent, from?: WireId) {
+    function startWire(e: PointerEvent, from: (Gesture & { type: "wire" })["from"]) {
         e.stopPropagation();
         const start = round(toGrid(toPixels(e)));
         startGesture(e, {
@@ -142,24 +143,25 @@
             additive: isAdditive(e),
         });
     }
-    function handleComponentDown(e: PointerEvent, id: ComponentId) {
-        e.stopPropagation();
+    function selectComponent(id: ComponentId, additive: boolean) {
         const { components } = editor.viewport;
-        if (isAdditive(e) && components.has(id)) {
-            components.delete(id);
+        if (components.has(id)) {
+            if (additive) components.delete(id);
             return;
         }
-        if (!components.has(id)) {
-            if (!isAdditive(e)) editor.viewport.clearSelection();
-            components.add(id);
-        }
-        startMove(e);
+        if (!additive) editor.viewport.clearSelection();
+        components.add(id);
+    }
+    function handleComponentDown(e: PointerEvent, id: ComponentId) {
+        e.stopPropagation();
+        selectComponent(id, isAdditive(e));
+        if (editor.viewport.components.has(id)) startMove(e);
     }
     function handleWireDown(e: PointerEvent, segment: Segment) {
         e.stopPropagation();
         const id = wireId(segment);
         const { wires } = editor.viewport;
-        if (!wires.has(id)) startWire(e, id);
+        if (!wires.has(id)) startWire(e, { wire: id });
         else if (isAdditive(e)) wires.delete(id);
         else startMove(e);
     }
@@ -202,7 +204,8 @@
             case "marquee": {
                 const area = boundsOf(finished.start, finished.end);
                 // Ignore clicks which moved slightly
-                if (area.max.x - area.min.x < 1 && area.max.y - area.min.y < 1) break;
+                const size = sub(area.max, area.min);
+                if (Math.max(size.x, size.y) * cell < DRAG_THRESHOLD) break;
                 for (const { id, bounds } of editor.view.components) {
                     if (intersects(area, bounds)) editor.viewport.components.add(id);
                 }
@@ -221,9 +224,11 @@
                     editor.addWires(
                         wirePath(finished.start, finished.end, finished.horizontalFirst),
                     );
-                } else if (finished.from) {
+                } else if ("wire" in finished.from) {
                     if (!finished.additive) editor.viewport.clearSelection();
-                    editor.viewport.wires.add(finished.from);
+                    editor.viewport.wires.add(finished.from.wire);
+                } else {
+                    selectComponent(finished.from.component, finished.additive);
                 }
                 break;
         }
@@ -261,7 +266,8 @@
             }
             return;
         }
-        if (e.altKey || e.target instanceof HTMLInputElement) return;
+        const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
+        if (e.altKey || e.defaultPrevented || typing) return;
 
         if (e.key === "Escape") {
             if (gesture) gesture = null;
@@ -270,7 +276,7 @@
         } else if (gesture) {
             return;
         } else if (e.key === "Backspace" || e.key === "Delete") {
-            editor.removeSelected();
+            if (!editor.placing) editor.removeSelected();
         } else if (e.key in arrows) {
             e.preventDefault();
             editor.orient(arrows[e.key]);
@@ -326,11 +332,14 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
     bind:this={container}
+    bind:clientWidth={editor.canvasSize.width}
+    bind:clientHeight={editor.canvasSize.height}
     data-testid="canvas"
     class={[
         "relative min-h-0 flex-1 touch-none overflow-hidden bg-canvas-background",
         gesture?.type === "pan" && "cursor-grabbing",
     ]}
+    onpointerovercapture={() => (hovered = null)}
     onpointerdowncapture={handlePointerDownCapture}
     onpointerdown={handlePointerDown}
     onpointermove={handlePointerMove}
@@ -383,9 +392,8 @@
             </g>
         {/each}
 
-        <!-- Ports are above every component so that neighboring components don't cover them. -->
         {#each editor.view.components as component (component.id)}
-            {const { id, bounds, ports } = $derived(component)}
+            {const { id, bounds } = $derived(component)}
             {const selected = $derived(editor.viewport.components.has(id))}
             {const moved = $derived(selected ? delta : null)}
             <g
@@ -406,6 +414,17 @@
                         class="pointer-events-none"
                     />
                 {/if}
+            </g>
+        {/each}
+
+        <!-- Ports are above every component so that neighboring components don't cover them. -->
+        {#each editor.view.components as { id, ports } (id)}
+            {const moved = $derived(editor.viewport.components.has(id) ? delta : null)}
+            <g
+                transform={
+                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
+                }
+            >
                 {#each ports as { position, value }, i (i)}
                     <circle
                         cx={position.x * GRID_SIZE}
@@ -414,9 +433,8 @@
                         fill={valueColor(value)}
                         stroke="transparent"
                         stroke-width="4"
-                        onpointerdown={(e) => startWire(e)}
-                        onpointerenter={() => (hoveredPort = position)}
-                        onpointerleave={() => (hoveredPort = null)}
+                        onpointerdown={(e) => startWire(e, { component: id })}
+                        onpointerover={() => (hovered = { port: position })}
                     />
                 {/each}
             </g>
@@ -437,11 +455,19 @@
                 data-wire={wireId(segment)}
                 class={[moved && "opacity-50"]}
                 onpointerdown={(e) => handleWireDown(e, segment)}
-                onpointerenter={() => (hoveredWire = wireId(segment))}
-                onpointerleave={() => (hoveredWire = null)}
+                onpointerover={() => (hovered = { wire: wireId(segment) })}
             >
                 {@render line(segment, valueColor(value), 2)}
                 {@render line(segment, "transparent", 6)}
+                <!-- Larger hitboxes cover the hitboxes of wider ports & make wires easier to extend -->
+                {#each [segment.start, segment.end] as { x, y }, i (i)}
+                    <circle
+                        cx={x * GRID_SIZE}
+                        cy={y * GRID_SIZE}
+                        r={DOT_RADIUS + 2}
+                        fill="transparent"
+                    />
+                {/each}
             </g>
         {/each}
 

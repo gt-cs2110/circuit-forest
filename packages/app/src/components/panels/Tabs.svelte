@@ -2,6 +2,7 @@
     import { Plus, X } from "@lucide/svelte";
     import type { CircuitId } from "circuitsim-wasm";
     import { tick } from "svelte";
+    import { DRAG_THRESHOLD } from "@/lib/consts";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
     import HorizontalScroll from "../layout/HorizontalScroll.svelte";
@@ -11,8 +12,6 @@
             if (current) node.scrollIntoView({ block: "nearest", inline: "nearest" });
         };
     }
-
-    const DRAG_THRESHOLD = 4;
 
     /** Where a tab was pressed, with the edges of every tab before any of them move. */
     let press: { index: number; x: number; edges: { left: number; right: number }[] } | null = null;
