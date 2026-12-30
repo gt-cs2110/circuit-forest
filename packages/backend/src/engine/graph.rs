@@ -225,7 +225,7 @@ impl CircuitGraph {
     }
     /// Disconnect an associated value node (if one exists) from a function port.
     pub fn disconnect(&mut self, port: FunctionPort) {
-        let old_port = self.functions[port.gate].links[port.index];
+        let old_port = self.functions[port.gate].links[port.index].take();
         // If there was something there, remove it from the other side:
         if let Some(node) = old_port {
             let result = self.values[node].links.remove(&port);
@@ -375,6 +375,21 @@ mod tests {
 
         // Verify value2 was removed
         assert!(!graph.values.contains_key(value2));
+    }
+
+    #[test]
+    fn test_disconnect() {
+        let mut graph = CircuitGraph::default();
+        let value = graph.add_value();
+        let gate = graph.add_function(FunctionNode::new(ComponentFn::Not(Not::new(8)), &Default::default()));
+        let port = FunctionPort { gate, index: 0 };
+
+        graph.connect(value, port);
+        graph.disconnect(port);
+
+        // Both sides of the link should be cleared
+        assert!(graph[value].links.is_empty());
+        assert_eq!(graph[gate].links[0], None);
     }
 
     #[test]
