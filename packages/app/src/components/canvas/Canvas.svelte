@@ -247,11 +247,9 @@
         ArrowRight: "East",
     };
 
-    const zoomAnchor = () =>
-        pointer ?? { x: container.clientWidth / 2, y: container.clientHeight / 2 };
-    const zoomIn = () => zoomBy(1, zoomAnchor());
-    const zoomOut = () => zoomBy(-1, zoomAnchor());
-    const zoomReset = () => zoomTo(0, zoomAnchor());
+    const zoomIn = () => zoomBy(1, pointer ?? undefined);
+    const zoomOut = () => zoomBy(-1, pointer ?? undefined);
+    const zoomReset = () => zoomTo(0, pointer ?? undefined);
     onMount(() => onMenu({ "zoom-in": zoomIn, "zoom-out": zoomOut, "zoom-reset": zoomReset }));
 
     function handleKeyDown(e: KeyboardEvent) {
