@@ -1,0 +1,150 @@
+<script lang="ts">
+    import type { Bounds, ComponentProps, Orientation } from "circuitsim-wasm";
+    import { BUBBLE_SIZE, GRID_SIZE as G } from "@/lib/consts";
+    import { typeName } from "@/lib/display";
+    import { isHorizontal } from "@/lib/geometry";
+    import BitText from "./BitText.svelte";
+
+    let {
+        props,
+        label = "",
+        bounds,
+        value = "",
+    }: {
+        props: ComponentProps;
+        label?: string;
+        bounds: Bounds;
+        /** value of a probe or pin */
+        value?: string;
+    } = $props();
+
+    const degrees: Record<Orientation, number> = { East: 0, South: 90, West: 180, North: 270 };
+    export function rotation(orientation: Orientation, width: number, height: number) {
+        const [w, h] = isHorizontal(orientation) ? [width, height] : [height, width];
+        return `translate(${width / 2} ${height / 2}) rotate(${degrees[orientation]}) translate(${-w / 2} ${-h / 2})`;
+    }
+
+    const width = $derived(bounds.max.x - bounds.min.x);
+    const height = $derived(bounds.max.y - bounds.min.y);
+    const w = $derived(width * G);
+    const h = $derived(height * G);
+
+    // `b` is the space taken by the bubble of a negated gate.
+    const bodies = {
+        and: (b: number) => `M 0 0 H ${(2 - b) * G}
+            A ${2 * G} ${2 * G} 180 1 1 ${(2 - b) * G} ${4 * G} H 0 Z`,
+        or: (b: number) => `M 0 0
+            Q ${(3 - b / 2) * G} 0 ${(4 - b) * G} ${2 * G}
+            Q ${(3 - b / 2) * G} ${4 * G} 0 ${4 * G}
+            A ${G} ${2 * G} 0 0 0 0 0 Z`,
+        xor: (b: number) => `M ${0.5 * G} 0
+            Q ${(3 - b / 2) * G} 0 ${(4 - b) * G} ${2 * G}
+            Q ${(3 - b / 2) * G} ${4 * G} ${0.5 * G} ${4 * G}
+            A ${(5 / 6) * G} ${2 * G} 0 0 0 ${0.5 * G} 0 Z`,
+    };
+    const gates = {
+        And: { body: "and", negated: false },
+        Or: { body: "or", negated: false },
+        Xor: { body: "xor", negated: false },
+        Nand: { body: "and", negated: true },
+        Nor: { body: "or", negated: true },
+        Xnor: { body: "xor", negated: true },
+    } as const;
+
+    const points = (list: [number, number][]) => list.map(([x, y]) => `${x},${y}`).join(" ");
+
+    function trapezoid(orientation: Orientation) {
+        const [main, cross] = isHorizontal(orientation) ? [w, h] : [h, w];
+        return points([
+            [0, 0],
+            [main, G],
+            [main, cross - G],
+            [0, cross],
+        ]);
+    }
+
+    const opposite = { East: "West", West: "East", North: "South", South: "North" } as const;
+
+    const tunnel = $derived.by(() => {
+        if (props.type !== "Tunnel") return { outline: "", x: 0, y: 0 };
+        const tip = G / 2;
+        const left = props.orientation === "West" ? tip : 0;
+        const right = props.orientation === "East" ? w - tip : w;
+        const top = props.orientation === "North" ? tip : 0;
+        const bottom = props.orientation === "South" ? h - tip : h;
+        const x = (left + right) / 2;
+        const y = (top + bottom) / 2;
+
+        const outline: [number, number][] = [[left, top]];
+        if (props.orientation === "North") outline.push([x, 0]);
+        outline.push([right, top]);
+        if (props.orientation === "East") outline.push([w, y]);
+        outline.push([right, bottom]);
+        if (props.orientation === "South") outline.push([x, h]);
+        outline.push([left, bottom]);
+        if (props.orientation === "West") outline.push([0, y]);
+        return { outline: points(outline), x, y };
+    });
+</script>
+
+{#snippet text(content: string, x: number, y: number)}
+    <text
+        {x}
+        {y}
+        text-anchor="middle"
+        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xs select-none"
+    >
+        {content}
+    </text>
+{/snippet}
+
+<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)">
+    {#if props.type === "Gate"}
+        {const { body, negated } = $derived(gates[props.kind])}
+        <g transform={rotation(props.orientation, w, h)}>
+            {#if body === "xor"}
+                <path d="M 0 {4 * G} A {G} {2 * G} 0 0 0 0 0" fill="none" />
+            {/if}
+            <path d={bodies[body](negated ? BUBBLE_SIZE : 0)} />
+            {#if negated}
+                <circle cx={(4 - BUBBLE_SIZE / 2) * G} cy={2 * G} r={(BUBBLE_SIZE / 2) * G} />
+            {/if}
+        </g>
+    {:else if props.type === "Not"}
+        <g transform={rotation(props.orientation, w, h)}>
+            <path d="M 0 0 L {(3 - BUBBLE_SIZE) * G} {G} L 0 {2 * G} Z" />
+            <circle cx={(3 - BUBBLE_SIZE / 2) * G} cy={G} r={(BUBBLE_SIZE / 2) * G} />
+        </g>
+    {:else if props.type === "TriState"}
+        <g transform={rotation(props.orientation, w, h)}>
+            <path d="M 0 0 L {2 * G} {G} L 0 {2 * G} Z" />
+        </g>
+    {:else if props.type === "Mux"}
+        <g transform={rotation(props.orientation, w, h)}>
+            <polygon points={trapezoid(props.orientation)} />
+        </g>
+    {:else if props.type === "Demux" || props.type === "Decoder"}
+        <g transform={rotation(opposite[props.orientation], w, h)}>
+            <polygon points={trapezoid(props.orientation)} />
+        </g>
+    {:else if props.type === "Tunnel"}
+        <polygon points={tunnel.outline} />
+        {@render text(label, tunnel.x, tunnel.y)}
+    {:else if props.type === "Constant"}
+        <rect width={w} height={h} />
+    {:else if props.type === "Probe"}
+        <rect width={w} height={h} rx={G} />
+    {:else if props.type === "Pin"}
+        <rect width={w} height={h} rx={props.is_input ? 0 : G} stroke-width="2" />
+    {:else}
+        <!-- TODO: splitter, power, ground -->
+        <rect width={w} height={h} />
+        {@render text(typeName(props)[0], w / 2, h / 2)}
+    {/if}
+</g>
+
+{#if props.type === "Constant"}
+    <BitText value={props.value} {width} />
+{:else if props.type === "Probe" || props.type === "Pin"}
+    <BitText {value} {width} />
+{/if}

@@ -1,0 +1,15 @@
+[package]
+name = "circuitsim-wasm"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+circuitsim-engine = { path = "../backend", features = ["ts"] }
+console_error_panic_hook = "0.1.7"
+serde = { version = "1.0.228", features = ["derive"] }
+slotmap = "1.1.1"
+tsify = { version = "0.5.8", default-features = false, features = ["js"] }
+wasm-bindgen = "0.2.131"

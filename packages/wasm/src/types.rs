@@ -1,0 +1,243 @@
+//! Types which are passed between Rust and TypeScript.
+
+use circuitsim_engine::engine::CircuitKey;
+use circuitsim_engine::middle_end::func::{self, Orientation, PhysicalComponentEnum};
+use circuitsim_engine::middle_end::wire::Wire;
+use circuitsim_engine::middle_end::{AddComponentArgs, ComponentKey};
+use serde::{Deserialize, Serialize};
+use slotmap::{Key, KeyData};
+use tsify::Tsify;
+
+use crate::Error;
+
+/// Defines an ID type which represents a slotmap key.
+///
+/// These are strings in JS so that they can be compared by value and used in a `Map` or `Set`,
+/// but the frontend should treat them as opaque.
+macro_rules! id {
+    ($Id:ident, $Key:ident, $ts:literal) => {
+        #[derive(Serialize, Deserialize, Tsify, Clone, Debug)]
+        pub struct $Id(#[tsify(type = $ts)] String);
+
+        impl From<$Key> for $Id {
+            fn from(key: $Key) -> Self {
+                Self(format!("{:x}", key.data().as_ffi()))
+            }
+        }
+        impl TryFrom<&$Id> for $Key {
+            type Error = Error;
+
+            fn try_from(id: &$Id) -> Result<Self, Error> {
+                u64::from_str_radix(&id.0, 16)
+                    .map(|n| KeyData::from_ffi(n).into())
+                    .map_err(|_| Error::InvalidId)
+            }
+        }
+    };
+}
+id!(CircuitId, CircuitKey, "string & { readonly __id: \"circuit\" }");
+id!(ComponentId, ComponentKey, "string & { readonly __id: \"component\" }");
+
+/// A point on the grid.
+#[derive(Serialize, Deserialize, Tsify, Clone, Copy, Debug)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+impl From<(i32, i32)> for Point {
+    fn from((x, y): (i32, i32)) -> Self {
+        Self { x, y }
+    }
+}
+impl From<(u32, u32)> for Point {
+    fn from((x, y): (u32, u32)) -> Self {
+        // The middle end bounds coordinates to i32::MAX.
+        Self { x: x as i32, y: y as i32 }
+    }
+}
+impl TryFrom<Point> for (u32, u32) {
+    type Error = Error;
+
+    fn try_from(p: Point) -> Result<Self, Error> {
+        match (p.x.try_into(), p.y.try_into()) {
+            (Ok(x), Ok(y)) => Ok((x, y)),
+            _ => Err(Error::OutOfBounds),
+        }
+    }
+}
+
+/// A straight line between two points, which describes a wire.
+#[derive(Serialize, Deserialize, Tsify, Clone, Copy, Debug)]
+pub struct Segment {
+    pub start: Point,
+    pub end: Point,
+}
+impl From<Wire> for Segment {
+    fn from(wire: Wire) -> Self {
+        let [start, end] = wire.endpoints();
+        Self { start: start.into(), end: end.into() }
+    }
+}
+impl TryFrom<Segment> for Wire {
+    type Error = Error;
+
+    fn try_from(s: Segment) -> Result<Self, Error> {
+        Wire::from_endpoints(s.start.try_into()?, s.end.try_into()?).ok_or(Error::InvalidWire)
+    }
+}
+
+/// The type of a component and the properties specific to that type.
+///
+/// This excludes components which the middle end can't place yet (text and subcircuits).
+#[derive(Serialize, Deserialize, Tsify, Clone, Copy, Debug)]
+#[serde(tag = "type")]
+pub enum ComponentProps {
+    Pin(func::Pin),
+    Constant(func::Constant),
+    Splitter(func::Splitter),
+    Power,
+    Ground,
+    Tunnel(func::Tunnel),
+    Probe(func::Probe),
+    Mux(func::Mux),
+    Demux(func::Demux),
+    Decoder(func::Decoder),
+    Gate(func::Gate),
+    Not(func::Not),
+    TriState(func::TriState),
+}
+impl From<ComponentProps> for PhysicalComponentEnum {
+    fn from(props: ComponentProps) -> Self {
+        match props {
+            ComponentProps::Pin(c) => c.into(),
+            ComponentProps::Constant(c) => c.into(),
+            ComponentProps::Splitter(c) => c.into(),
+            ComponentProps::Power => func::Power.into(),
+            ComponentProps::Ground => func::Ground.into(),
+            ComponentProps::Tunnel(c) => c.into(),
+            ComponentProps::Probe(c) => c.into(),
+            ComponentProps::Mux(c) => c.into(),
+            ComponentProps::Demux(c) => c.into(),
+            ComponentProps::Decoder(c) => c.into(),
+            ComponentProps::Gate(c) => c.into(),
+            ComponentProps::Not(c) => c.into(),
+            ComponentProps::TriState(c) => c.into(),
+        }
+    }
+}
+impl TryFrom<PhysicalComponentEnum> for ComponentProps {
+    type Error = Error;
+
+    fn try_from(inner: PhysicalComponentEnum) -> Result<Self, Error> {
+        Ok(match inner {
+            PhysicalComponentEnum::Pin(c) => Self::Pin(c),
+            PhysicalComponentEnum::Constant(c) => Self::Constant(c),
+            PhysicalComponentEnum::Splitter(c) => Self::Splitter(c),
+            PhysicalComponentEnum::Power(_) => Self::Power,
+            PhysicalComponentEnum::Ground(_) => Self::Ground,
+            PhysicalComponentEnum::Tunnel(c) => Self::Tunnel(c),
+            PhysicalComponentEnum::Probe(c) => Self::Probe(c),
+            PhysicalComponentEnum::Mux(c) => Self::Mux(c),
+            PhysicalComponentEnum::Demux(c) => Self::Demux(c),
+            PhysicalComponentEnum::Decoder(c) => Self::Decoder(c),
+            PhysicalComponentEnum::Gate(c) => Self::Gate(c),
+            PhysicalComponentEnum::Not(c) => Self::Not(c),
+            PhysicalComponentEnum::TriState(c) => Self::TriState(c),
+            PhysicalComponentEnum::Text(_) => return Err(Error::UnsupportedComponent("Text")),
+            PhysicalComponentEnum::Subcircuit(_) => return Err(Error::UnsupportedComponent("Subcircuit")),
+        })
+    }
+}
+
+/// Everything about a component which can be edited.
+#[derive(Serialize, Deserialize, Tsify, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ComponentSpec {
+    pub origin: Point,
+    pub label: String,
+    pub label_location: Orientation,
+    pub props: ComponentProps,
+}
+impl<'a> TryFrom<&'a ComponentSpec> for AddComponentArgs<'a> {
+    type Error = Error;
+
+    fn try_from(spec: &'a ComponentSpec) -> Result<Self, Error> {
+        Ok(Self {
+            inner: spec.props.into(),
+            label: &spec.label,
+            label_location: spec.label_location,
+            origin: spec.origin.try_into()?,
+        })
+    }
+}
+
+#[derive(Deserialize, Tsify)]
+pub struct ComponentUpdate {
+    pub id: ComponentId,
+    pub spec: ComponentSpec,
+}
+
+/// Components and wires which should be edited together.
+#[derive(Deserialize, Tsify)]
+pub struct Items {
+    pub components: Vec<ComponentId>,
+    pub wires: Vec<Segment>,
+}
+impl Items {
+    pub fn into_keys(self) -> Result<(Vec<ComponentKey>, Vec<Wire>), Error> {
+        Ok((
+            self.components.iter().map(TryFrom::try_from).collect::<Result<_, _>>()?,
+            self.wires.into_iter().map(TryFrom::try_from).collect::<Result<_, _>>()?,
+        ))
+    }
+}
+
+/// The physical shape of a component, relative to its origin.
+#[derive(Serialize, Tsify)]
+pub struct Shape {
+    pub bounds: Bounds,
+    pub ports: Vec<Point>,
+}
+
+#[derive(Serialize, Tsify, Clone, Copy)]
+pub struct Bounds {
+    pub min: Point,
+    pub max: Point,
+}
+impl<P: Into<Point>> From<[P; 2]> for Bounds {
+    fn from([min, max]: [P; 2]) -> Self {
+        Self { min: min.into(), max: max.into() }
+    }
+}
+
+#[derive(Serialize, Tsify)]
+pub struct CircuitInfo {
+    pub id: CircuitId,
+    pub name: String,
+}
+
+/// Everything needed to display a circuit.
+#[derive(Serialize, Tsify)]
+pub struct CircuitView {
+    pub components: Vec<ComponentView>,
+    pub wires: Vec<WireView>,
+}
+#[derive(Serialize, Tsify)]
+pub struct ComponentView {
+    pub id: ComponentId,
+    pub spec: ComponentSpec,
+    pub bounds: Bounds,
+    pub ports: Vec<PortView>,
+}
+#[derive(Serialize, Tsify)]
+pub struct PortView {
+    pub position: Point,
+    /// The bits at this port, from most to least significant (`0`, `1`, `X`, or `Z`).
+    pub value: String,
+}
+#[derive(Serialize, Tsify)]
+pub struct WireView {
+    pub segment: Segment,
+    /// The bits in this wire, from most to least significant (`0`, `1`, `X`, or `Z`).
+    pub value: String,
+}

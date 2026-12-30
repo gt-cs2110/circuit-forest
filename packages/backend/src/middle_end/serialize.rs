@@ -149,13 +149,15 @@ impl Serialize for super::MiddleRepr {
     }
 }
 impl super::MiddleRepr {
-    fn to_circuit_file(&self) -> Result<CircuitFile, SerdeError> {
+    /// Converts all circuits into their serialized version.
+    pub fn to_circuit_file(&self) -> Result<CircuitFile, SerdeError> {
         let version = format!("foret-{}", {
             option_env!("CARGO_PKG_VERSION")
                 .unwrap_or("unknown")
         });
         
-        let circuits = self.physical.values()
+        let circuits = self.order.iter()
+            .map(|&ck| &self.physical[ck])
             .map(|area| Ok(CircuitInfo {
                 name: area.name.to_string(),
                 components: {
@@ -199,9 +201,13 @@ impl TryFrom<CircuitFile> for super::MiddleRepr {
         // TODO: Validate version, global_bitsize, clock_speed, each component
 
         let mut repr = super::MiddleRepr::new();
-        let circuit_map: HashMap<_, _> = value.circuits.iter()
-            .map(|c| (c.name.to_string(), repr.add_circuit(&c.name)))
-            .collect();
+        let mut circuit_map = HashMap::new();
+        for c in &value.circuits {
+            let key = repr.add_circuit(&c.name);
+            if circuit_map.insert(c.name.to_string(), key).is_some() {
+                return Err(ReprEditErr::CircuitNameTaken(c.name.to_string()).into());
+            }
+        }
         
         for CircuitInfo { name, components, wires } in value.circuits {
             let mut circuit = repr.circuit(circuit_map[&name]);

@@ -6,9 +6,13 @@ pub use func::GateKind;
 /// A gate component with a variable number of inputs.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Gate {
+    #[cfg_attr(feature="ts", tsify(type="'And' | 'Or' | 'Xor' | 'Nand' | 'Nor' | 'Xnor'"))]
     kind: GateKind,
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     n_inputs: GateInputs,
     orientation: Orientation
 }
@@ -51,8 +55,10 @@ impl PhysicalComponent for Gate {
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 /// A NOT gate component.
 pub struct Not {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
     orientation: Orientation
 }
@@ -85,8 +91,10 @@ impl PhysicalComponent for Not {
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 /// A tri-state buffer.
 pub struct TriState {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
     orientation: Orientation,
     handedness: Handedness

@@ -4,7 +4,10 @@
   "description": "",
   "scripts": {
     "start": "pnpm --filter frontend start",
-    "build:glue": "pnpm --filter glue build"
+    "build:glue": "pnpm --filter glue build",
+    "start:app": "pnpm build:wasm && pnpm --filter app tauri dev",
+    "start:web": "pnpm build:wasm && pnpm --filter app dev",
+    "build:wasm": "pnpm --filter circuitsim-wasm-build build"
   },
   "packageManager": "pnpm@12.9.0"
 }

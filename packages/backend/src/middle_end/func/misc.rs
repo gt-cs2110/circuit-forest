@@ -12,6 +12,11 @@ impl Subcircuit {
     pub fn new(key: CircuitKey) -> Self {
         Self { key }
     }
+
+    /// The circuit this component refers to.
+    pub fn key(&self) -> CircuitKey {
+        self.key
+    }
 }
 impl PhysicalComponent for Subcircuit {
     fn init_engine(&self) -> Option<func::ComponentFn> {

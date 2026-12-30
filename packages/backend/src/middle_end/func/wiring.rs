@@ -6,7 +6,9 @@ use crate::middle_end::func::{Handedness, Orientation, PhysicalComponent, Physic
 /// An input.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Pin {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
     is_input: bool,
     orientation: Orientation
@@ -44,7 +46,9 @@ impl PhysicalComponent for Pin {
 /// A constant.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Constant {
+    #[cfg_attr(feature="ts", tsify(type="string"))]
     value: BitArray,
     orientation: Orientation
 }
@@ -114,7 +118,9 @@ impl PhysicalComponent for Ground {
 /// A splitter component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Splitter {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
     orientation: Orientation,
     handedness: Handedness
@@ -151,6 +157,7 @@ impl PhysicalComponent for Splitter {
 /// A tunnel. TODO names for linking tunnels
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Tunnel {
     orientation: Orientation,
 }
@@ -178,8 +185,10 @@ impl PhysicalComponent for Tunnel {
 /// A probe.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Probe {
     orientation: Orientation,
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize
 }
 impl Probe {
