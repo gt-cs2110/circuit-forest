@@ -47,6 +47,7 @@
     /** Position in pixels */
     let pointer = $state.raw<Point | null>(null);
     let hoveredWire = $state.raw<WireId | null>(null);
+    let hoveredPort = $state.raw<Point | null>(null);
 
     const scale = $derived(zoomScale(editor.zoomLevel));
     const cell = $derived(GRID_SIZE * scale);
@@ -76,11 +77,18 @@
         return round(sub(toGrid(pointer), { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }));
     });
 
-    /** where a new wire would start from the hovered wire */
+    /** where a new wire would start from the hovered port or wire */
     const hoverPoint = $derived.by(() => {
-        if (!hoveredWire || !pointer || gesture || editor.placing) return null;
-        if (editor.viewport.wires.has(hoveredWire)) return null;
-        // The wire doesn't get a leave event if it's removed while the pointer is over it.
+        if (!pointer || gesture || editor.placing) return null;
+        
+        // Ports and wires don't get a leave event if they're removed while the pointer is over them.
+        if (
+            hoveredPort &&
+            editor.view.components.some((c) => c.ports.some((p) => equal(p.position, hoveredPort!)))
+        ) {
+            return hoveredPort;
+        }
+        if (!hoveredWire || editor.viewport.wires.has(hoveredWire)) return null;
         if (!editor.view.wires.some((w) => wireId(w.segment) === hoveredWire)) return null;
         return round(toGrid(pointer));
     });
@@ -408,8 +416,9 @@
                         fill={valueColor(value)}
                         stroke="transparent"
                         stroke-width="4"
-                        class="hover:stroke-port hover:stroke-2"
                         onpointerdown={(e) => startWire(e)}
+                        onpointerenter={() => (hoveredPort = position)}
+                        onpointerleave={() => (hoveredPort = null)}
                     />
                 {/each}
             </g>
