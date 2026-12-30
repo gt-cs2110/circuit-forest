@@ -87,9 +87,7 @@ impl TryFrom<Segment> for Wire {
 }
 
 /// The type of a component and the properties specific to that type.
-///
-/// This excludes components which the middle end can't place yet (text and subcircuits).
-#[derive(Serialize, Deserialize, Tsify, Clone, Copy, Debug)]
+#[derive(Serialize, Deserialize, Tsify, Clone, Debug)]
 #[serde(tag = "type")]
 pub enum ComponentProps {
     Pin(func::Pin),
@@ -105,10 +103,14 @@ pub enum ComponentProps {
     Gate(func::Gate),
     Not(func::Not),
     TriState(func::TriState),
+    Text,
+    Subcircuit { circuit: CircuitId },
 }
-impl From<ComponentProps> for PhysicalComponentEnum {
-    fn from(props: ComponentProps) -> Self {
-        match props {
+impl TryFrom<&ComponentProps> for PhysicalComponentEnum {
+    type Error = Error;
+
+    fn try_from(props: &ComponentProps) -> Result<Self, Error> {
+        Ok(match *props {
             ComponentProps::Pin(c) => c.into(),
             ComponentProps::Constant(c) => c.into(),
             ComponentProps::Splitter(c) => c.into(),
@@ -122,14 +124,14 @@ impl From<ComponentProps> for PhysicalComponentEnum {
             ComponentProps::Gate(c) => c.into(),
             ComponentProps::Not(c) => c.into(),
             ComponentProps::TriState(c) => c.into(),
-        }
+            ComponentProps::Text => func::Text.into(),
+            ComponentProps::Subcircuit { ref circuit } => func::Subcircuit::new(circuit.try_into()?).into(),
+        })
     }
 }
-impl TryFrom<PhysicalComponentEnum> for ComponentProps {
-    type Error = Error;
-
-    fn try_from(inner: PhysicalComponentEnum) -> Result<Self, Error> {
-        Ok(match inner {
+impl From<PhysicalComponentEnum> for ComponentProps {
+    fn from(inner: PhysicalComponentEnum) -> Self {
+        match inner {
             PhysicalComponentEnum::Pin(c) => Self::Pin(c),
             PhysicalComponentEnum::Constant(c) => Self::Constant(c),
             PhysicalComponentEnum::Splitter(c) => Self::Splitter(c),
@@ -143,9 +145,9 @@ impl TryFrom<PhysicalComponentEnum> for ComponentProps {
             PhysicalComponentEnum::Gate(c) => Self::Gate(c),
             PhysicalComponentEnum::Not(c) => Self::Not(c),
             PhysicalComponentEnum::TriState(c) => Self::TriState(c),
-            PhysicalComponentEnum::Text(_) => return Err(Error::UnsupportedComponent("Text")),
-            PhysicalComponentEnum::Subcircuit(_) => return Err(Error::UnsupportedComponent("Subcircuit")),
-        })
+            PhysicalComponentEnum::Text(_) => Self::Text,
+            PhysicalComponentEnum::Subcircuit(c) => Self::Subcircuit { circuit: c.key().into() },
+        }
     }
 }
 
@@ -163,7 +165,7 @@ impl<'a> TryFrom<&'a ComponentSpec> for AddComponentArgs<'a> {
 
     fn try_from(spec: &'a ComponentSpec) -> Result<Self, Error> {
         Ok(Self {
-            inner: spec.props.into(),
+            inner: (&spec.props).try_into()?,
             label: &spec.label,
             label_location: spec.label_location,
             origin: spec.origin.try_into()?,

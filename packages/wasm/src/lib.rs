@@ -84,7 +84,7 @@ impl Project {
     #[wasm_bindgen(js_name = fromSim)]
     pub fn from_sim(text: &str) -> Result<Self> {
         let file = CircuitFile::from_sim(text)?;
-        // Placing these would panic.
+        // Placing these panics until their `init_bounds` is implemented.
         for component in file.circuits.iter().flat_map(|c| &c.components) {
             match component.name {
                 PhysicalComponentKind::Text => return Err(Error::UnsupportedComponent("Text")),
@@ -161,7 +161,7 @@ impl Project {
                         origin: c.origin.into(),
                         label: c.label.clone(),
                         label_location: c.label_location,
-                        props: c.inner.try_into()?,
+                        props: c.inner.into(),
                     },
                     bounds: c.bounds.into(),
                     ports,
@@ -244,7 +244,7 @@ pub fn component_shape(props: Ts<ComponentProps>, label: &str) -> Result<Ts<Shap
     let props = props.to_rust()?;
     let mut repr = MiddleRepr::new();
     let key = repr.add_circuit("");
-    let shape = repr.circuit(key).component_bounds(props.into(), label);
+    let shape = repr.circuit(key).component_bounds((&props).try_into()?, label);
     Ok(Shape {
         bounds: shape.bounds.into(),
         ports: shape.ports.into_iter().map(Into::into).collect(),
