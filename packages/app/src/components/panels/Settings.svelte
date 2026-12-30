@@ -26,8 +26,10 @@
 <div
     {id}
     popover
-    class="fixed inset-auto bottom-8 left-2 z-50 block overflow-visible bg-transparent text-foreground"
+    tabindex="-1"
+    class="fixed inset-auto bottom-8 left-2 z-50 block overflow-visible bg-transparent text-foreground outline-none"
     onbeforetoggle={(e) => (open = e.newState === "open")}
+    ontoggle={(e) => e.newState === "open" && e.currentTarget.focus()}
     onkeydown={(e) => e.stopPropagation()}
 >
     {#if open}
