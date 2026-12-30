@@ -54,7 +54,7 @@
         tabindex="0"
         class={[
             "group absolute inset-y-0 z-10 flex w-2 cursor-col-resize touch-none justify-center outline-none",
-            side === "left" ? "-right-1" : "-left-1",
+            side === "left" ? "right-[-4.5px]" : "left-[-4.5px]",
         ]}
         onmousedown={(e) => e.preventDefault()}
         onpointerdown={(e) => {
