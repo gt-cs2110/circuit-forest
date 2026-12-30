@@ -97,7 +97,7 @@ impl WireGraph {
     fn neighbors(&self, k: MeshKey) -> WSNeighbors<'_> {
         ws_neighbors(&self.ranges, &self.conns, k)
     }
-    fn all_edges(&self) -> impl Iterator<Item=(Vec<(MeshKey, MeshKey)>, ValueKey)> {
+    fn all_edges(&self) -> impl Iterator<Item=(Vec<[MeshKey; 2]>, ValueKey)> {
         self.components.all_edges()
             .map(|(edges, &agg)| (edges, agg))
     }
@@ -474,7 +474,7 @@ impl WireSet {
         self.graph.all_edges()
             .flat_map(|(edges, vk)| {
                 edges.into_iter()
-                    .filter_map(|(m1, m2)| match (m1, m2) {
+                    .filter_map(|[m1, m2]| match (m1, m2) {
                         (MeshKey::Joint(p), MeshKey::Joint(q)) => Some(Wire::from_endpoints(p, q).unwrap()),
                         _ => None
                     })
@@ -554,7 +554,7 @@ mod tests {
             .graph
             .all_edges()
             .map(|(edges, _)| {
-                let mut set: Vec<_> = edges.into_iter().map(|(l, r)| minmax(l, r)).collect();
+                let mut set: Vec<_> = edges.into_iter().map(|[l, r]| minmax(l, r)).collect();
                 set.sort();
 
                 set

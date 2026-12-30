@@ -414,12 +414,12 @@ impl<L: Hash + Eq + Copy + std::fmt::Debug, R: Key + std::fmt::Debug> std::fmt::
 #[derive(Debug)]
 struct EulerTourTree<N: Hash + Eq + Copy, A> {
     treap: ImplicitTreap,
-    link: BiMap<(N, N), ITKey>,
+    link: BiMap<[N; 2], ITKey>,
     agg: SparseSecondaryMap<ITKey /* root */, A>,
 }
 impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     fn upsert_node_raw(&mut self, n: N) -> ITKey {
-        match self.link.entry_left((n, n)) {
+        match self.link.entry_left([n, n]) {
             Entry::Occupied(e) => *e.get(),
             Entry::Vacant(e) => *e.insert(self.treap.make_tree()),
         }
@@ -429,8 +429,8 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         let pr = self.treap.rotate_first(pk);
         let qr = self.treap.rotate_last(qk);
 
-        self.link.insert((p, q), self.treap.push(pr));
-        self.link.insert((q, p), self.treap.push(qr));
+        self.link.insert([p, q], self.treap.push(pr));
+        self.link.insert([q, p], self.treap.push(qr));
         self.treap.merge(pr, qr)
     }
     fn insert_edge<H>(&mut self, p: N, q: N, mut handle: H) -> Result<(), InsertErr>
@@ -441,7 +441,7 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         if p == q {
             return Err(InsertErr::SameNodes);
         }
-        if self.link.contains_left((p, q)) {
+        if self.link.contains_left([p, q]) {
             return Err(InsertErr::EdgeExists);
         }
 
@@ -479,10 +479,10 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         if p == q {
             return None;
         }
-        let e0 = self.link.remove_left((p, q))?;
+        let e0 = self.link.remove_left([p, q])?;
         let e1 = self
             .link
-            .remove_left((q, p))
+            .remove_left([q, p])
             .expect("both directions should have associated keys");
         let agg = self
             .agg
@@ -516,7 +516,7 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     }
 
     fn get_root(&self, p: N) -> Option<ITKey> {
-        let pk = self.link.get_left((p, p))?;
+        let pk = self.link.get_left([p, p])?;
         let root = self.treap.find_root(pk);
         Some(root)
     }
@@ -528,24 +528,24 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     }
 
     fn component_nodes(&self, p: N) -> impl Iterator<Item = N> {
-        let pk = self.link[(p, p)];
+        let pk = self.link[[p, p]];
         self.treap
             .component_iter(pk)
             .map(|k| self.link.right[k])
-            .filter_map(|(l, r)| (l == r).then_some(l))
+            .filter_map(|[l, r]| (l == r).then_some(l))
     }
-    fn component_edges(&self, p: N) -> impl Iterator<Item = (N, N)>
+    fn component_edges(&self, p: N) -> impl Iterator<Item = [N; 2]>
         where N: Ord
     {
-        let pk = self.link[(p, p)];
+        let pk = self.link[[p, p]];
         self.treap
             .component_iter(pk)
             .map(|k| self.link.right[k])
-            .filter(|(l, r)| l < r)
+            .filter(|[l, r]| l < r)
     }
 
     fn contains_edge(&self, p: N, q: N) -> bool {
-        self.link.contains_left((p, q))
+        self.link.contains_left([p, q])
     }
 }
 impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
@@ -589,11 +589,11 @@ where
 
         // Remove excess singleton nodes and determine what the trees are presently:
         let rem_roots = self.edge.map(|n| {
-            let k = self.ett.link[(n, n)];
+            let k = self.ett.link[[n, n]];
             match self.ett.treap.is_singleton(k) {
                 // Remove excess singleton nodes:
                 true => {
-                    self.ett.link.remove_left((n, n));
+                    self.ett.link.remove_left([n, n]);
                     self.ett.treap.shift_raw(k).1
                 }
                 // Tree still exists:
@@ -627,10 +627,10 @@ where
         }
         let old_roots = self
             .edge
-            .map(|n| self.ett.treap.find_root(self.ett.link[(n, n)]));
+            .map(|n| self.ett.treap.find_root(self.ett.link[[n, n]]));
 
-        let pk = self.ett.link[(p, p)];
-        let qk = self.ett.link[(q, q)];
+        let pk = self.ett.link[[p, p]];
+        let qk = self.ett.link[[q, q]];
         let pr = self.ett.treap.find_root(pk);
         let qr = self.ett.treap.find_root(qk);
 
@@ -757,11 +757,11 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
         self.inner.contains_edge(p, q) || self.inner.get_agg(p).unwrap().0.contains(&edge_key(p, q))
     }
 
-    pub fn all_edges(&self) -> impl Iterator<Item = (Vec<(N, N)>, &A)> {
+    pub fn all_edges(&self) -> impl Iterator<Item = (Vec<[N; 2]>, &A)> {
         self.inner.agg.iter()
             .map(|(k, (extra, agg))| {
-                let edges = self.inner.component_edges(self.inner.link.right[k].0)
-                    .chain(extra.iter().map(|&p| p.into()))
+                let edges = self.inner.component_edges(self.inner.link.right[k][L])
+                    .chain(extra.iter().copied())
                     .collect();
 
                 (edges, agg)
