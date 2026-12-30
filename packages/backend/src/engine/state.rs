@@ -268,12 +268,12 @@ impl CircuitState {
         
         // If any of the nodes require recalculation, then recalculate entire net:
         let should_recalc = ranges.keys()
-            .any(|&n| batch.get(n).is_some_and(|ps| ps.recalculate));
-        for &node in ranges.keys() {
+            .any(|n| batch.get(n).is_some_and(|ps| ps.recalculate));
+        for node in ranges.keys() {
             let value = self.get_node_value(node);
 
             let mut drive = |value| {
-                for (&b, st) in std::iter::zip(&roots[ranges[&node].clone()], value) {
+                for (&b, st) in std::iter::zip(&roots[ranges[node].clone()], value) {
                     net_states[b].drive(st);
                 }
             };
@@ -290,7 +290,6 @@ impl CircuitState {
 
         // Update each value node from its nets
         let updated = ranges.keys()
-            .copied()
             .filter(|&node| {
                 self[node].clear_issues();
         
@@ -299,7 +298,7 @@ impl CircuitState {
                     force_pass: batch.get(node).is_some_and(|ps| ps.force_pass),
                 };
                 let (m_new_value, changed) = ps.run_update(self[node].value, || {
-                    let root_slice = &roots[ranges[&node].clone()];
+                    let root_slice = &roots[ranges[node].clone()];
                     
                     let result: BitArray = root_slice.iter().map(|&b| net_states[b].value).collect();
                     if root_slice.iter().any(|&b| net_states[b].short) {
@@ -317,7 +316,7 @@ impl CircuitState {
             .collect();
 
         // Remove the nodes we've already evaluated as a part of this netting process.
-        batch.retain(|n, _| !ranges.contains_key(&n));
+        batch.retain(|n, _| !ranges.contains_key(n));
         updated
     }
 }

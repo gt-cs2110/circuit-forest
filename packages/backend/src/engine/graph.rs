@@ -5,10 +5,10 @@
 //! - [`ValueNode`]: Nodes which represent wires
 //! - [`FunctionNode`]: Nodes which represent components
 
-use std::collections::{HashMap, HashSet, VecDeque, hash_map};
+use std::collections::{HashSet, VecDeque};
 use std::ops::{Index, IndexMut, Range};
 
-use slotmap::{SlotMap, new_key_type};
+use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 
 use crate::engine::CircuitGraphMap;
 use crate::engine::func::{Component, ComponentFn, PortBit, PortProperties, PortType};
@@ -169,23 +169,25 @@ impl CircuitGraph {
     ///
     /// This returns the range of bit indices assigned to each connected value node (ranges),
     /// and the net each bit index belongs to (roots).
-    pub(crate) fn find_nets(&self, start: ValueKey) -> (HashMap<ValueKey, Range<usize>>, Vec<usize>) {
+    pub(crate) fn find_nets(&self, start: ValueKey) -> (SparseSecondaryMap<ValueKey, Range<usize>>, Vec<usize>) {
+        use slotmap::sparse_secondary::Entry;
+
         let mut n_bits = self[start].bitsize.map_or(0, usize::from);
-        let mut ranges = HashMap::from([(start, 0..n_bits)]);
-        let mut gates = HashSet::new();
+        let mut ranges = SparseSecondaryMap::from_iter([(start, 0..n_bits)]);
+        let mut gates = SparseSecondaryMap::new(); // set of traversed gates
         
         // BFS
         let mut nodes = VecDeque::from([start]);
         while let Some(node) = nodes.pop_front() {
             for &p in &self[node].links {
-                if !self.is_passive(p) || !gates.insert(p.gate) { continue; }
+                if !self.is_passive(p) || gates.insert(p.gate, ()).is_some() { continue; }
 
                 for (props, link) in self[p.gate].port_iter() {
                     if props.ty == PortType::Passive
                         && let Some(m) = link
                         // Value nodes with mismatched bitsizes aren't part of a net.
                         && let Some(bitsize) = self[m].bitsize
-                        && let hash_map::Entry::Vacant(e) = ranges.entry(m)
+                        && let Some(Entry::Vacant(e)) = ranges.entry(m)
                     {
                         let start = n_bits;
                         n_bits += usize::from(bitsize);
@@ -198,10 +200,10 @@ impl CircuitGraph {
 
         // Group the bits which passive components connect into nets
         let mut nets = UnionFind::new(n_bits);
-        for gate in gates {
+        for (gate, _) in gates {
             let bit_index = |PortBit { index, bit }| {
                 self[gate].links[index]
-                    .and_then(|n| ranges.get(&n))
+                    .and_then(|n| ranges.get(n))
                     .map(|range| range.start + usize::from(bit))
             };
             for (a, b) in self[gate].func.passive_links() {
