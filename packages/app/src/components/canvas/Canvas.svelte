@@ -295,7 +295,7 @@
         y={((min.y + max.y + y * (max.y - min.y)) / 2) * GRID_SIZE + y * LABEL_GAP}
         text-anchor={{ North: "middle", South: "middle", East: "start", West: "end" }[location]}
         class={[
-            "pointer-events-none fill-foreground text-xs select-none",
+            "pointer-events-none fill-foreground font-mono text-xs select-none",
             {
                 North: "",
                 South: "translate-y-[1cap]",

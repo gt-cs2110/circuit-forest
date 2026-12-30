@@ -92,6 +92,7 @@
         {x}
         {y}
         text-anchor="middle"
+        stroke="none"
         class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xs select-none"
     >
         {content}
