@@ -49,7 +49,7 @@
         --tooltip-foreground: var(--color-white);
 
         --error: var(--color-red-500);
-        --error-border: var(--color-red-600);
+        --error-border: var(--color-red-700);
         --error-foreground: var(--color-white);
     }
 

@@ -33,11 +33,13 @@
 </div>
 
 {#if editor.error}
-    <div
-        role="alert"
-        class="fixed top-12 left-1/2 -translate-x-1/2 border border-error-border bg-error px-4 py-2 text-sm text-error-foreground"
-        transition:flyAndScale
-    >
-        {editor.error}
-    </div>
+    {#key editor.error}
+        <div
+            role="alert"
+            class="fixed top-12 left-1/2 -translate-x-1/2 border border-error-border bg-error px-4 py-2 text-sm text-error-foreground"
+            transition:flyAndScale
+        >
+            {editor.error}
+        </div>
+    {/key}
 {/if}
