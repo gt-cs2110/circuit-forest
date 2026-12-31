@@ -453,6 +453,31 @@ impl MiddleCircuit<'_> {
         wires.remove_wire(w, &mut finalizer)
     }
 
+    /// Adds all the specified components and wires, canceling if any of the components can't be added.
+    ///
+    /// This returns the keys of the components in the same order.
+    pub fn batch_add<'a>(
+        &mut self,
+        components: impl IntoIterator<Item = AddComponentArgs<'a>>,
+        wires: impl IntoIterator<Item = Wire>,
+    ) -> Result<Vec<ComponentKey>, ReprEditErr> {
+        let components = components.into_iter()
+            .map(|args| self.construct_component(args))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        for w in wires {
+            self.add_wire(w);
+        }
+        let keys = components.into_iter()
+            .map(|props| {
+                let key = circ!(self.physical).components.insert(props);
+                self.add_component_ports(key);
+                key
+            })
+            .collect();
+        Ok(keys)
+    }
+
     /// Removes all the specified components and wires,
     /// canceling if any of the components do not exist.
     pub fn batch_remove(&mut self, components: &[ComponentKey], wires: &[Wire]) -> Result<(), ReprEditErr> {
