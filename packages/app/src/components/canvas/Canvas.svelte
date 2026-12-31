@@ -22,11 +22,14 @@
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
     import {
+        add,
         boundsOf,
+        midpoint,
         directions,
         equal,
         intersects,
         keepOnCanvas,
+        maxPoint,
         minPoint,
         round,
         sub,
@@ -91,14 +94,33 @@
         gesture?.type === "marquee" ? boundsOf(gesture.start, gesture.end) : null,
     );
 
-    const placingShape = $derived(editor.placing && componentShape(editor.placing, ""));
-    /** where the component being placed would go */
-    const placingOrigin = $derived.by(() => {
-        if (!placingShape || !pointer) return null;
-        const { min, max } = placingShape.bounds;
-        const center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
-        const offset = round(sub(toGrid(pointer), center));
-        return keepOnCanvas(offset, minPoint([min, ...placingShape.ports]));
+    /** what the components being placed would look like */
+    const placingComponents = $derived(
+        editor.placing?.components.map((spec) => {
+            const { bounds, ports } = componentShape(spec.props, spec.label);
+            return {
+                spec,
+                bounds: { min: add(bounds.min, spec.origin), max: add(bounds.max, spec.origin) },
+                ports: ports.map((p) => ({
+                    position: add(p, spec.origin),
+                    mesh: undefined,
+                    bitsize: undefined,
+                })),
+            };
+        }) ?? [],
+    );
+    /** how far the items being placed would move from their original positions */
+    const placingOffset = $derived.by(() => {
+        if (!editor.placing || !pointer) return null;
+        const corners = [
+            ...placingComponents.flatMap(({ bounds }) => [bounds.min, bounds.max]),
+            ...editor.placing.wires.flatMap(({ start, end }) => [start, end]),
+        ];
+        const min = minPoint(corners);
+        const max = maxPoint(corners);
+        const center = midpoint(min, max);
+        const ports = placingComponents.flatMap((c) => c.ports.map((p) => p.position));
+        return keepOnCanvas(round(sub(toGrid(pointer), center)), minPoint([min, ...ports]));
     });
 
     /** whether the hovered port or wire still exists. separate so that it isn't checked on every move. */
@@ -156,9 +178,9 @@
             startGesture(e, { type: "pan", grab: sub(pointer, offset) });
         } else if (e.button !== 0) {
             e.stopPropagation();
-        } else if (placingOrigin) {
+        } else if (placingOffset) {
             e.stopPropagation();
-            editor.place(placingOrigin);
+            editor.place(placingOffset);
         }
     }
     function handlePointerDown(e: PointerEvent) {
@@ -331,6 +353,31 @@
     const zoomReset = () => zoomTo(0, pointer ?? undefined);
     onMount(() => onMenu({ "zoom-in": zoomIn, "zoom-out": zoomOut, "zoom-reset": zoomReset }));
 
+    function isTyping({ target }: Event) {
+        return (
+            target instanceof HTMLTextAreaElement ||
+            (target instanceof HTMLInputElement &&
+                !["range", "checkbox", "radio"].includes(target.type))
+        );
+    }
+    /** Returns whether anything was copied. */
+    function handleCopy(e: ClipboardEvent) {
+        if (isTyping(e) || gesture) return false;
+        const text = editor.copySelected();
+        if (text === null) return false;
+        e.preventDefault();
+        e.clipboardData?.setData("text/plain", text);
+        return true;
+    }
+    function handleCut(e: ClipboardEvent) {
+        if (!editor.placing && handleCopy(e)) editor.removeSelected();
+    }
+    function handlePaste(e: ClipboardEvent) {
+        if (isTyping(e) || gesture) return;
+        e.preventDefault();
+        editor.paste(e.clipboardData?.getData("text/plain") ?? "");
+    }
+
     function handleKeyDown(e: KeyboardEvent) {
         if (e.metaKey || e.ctrlKey) {
             // The native menu has its own shortcuts for the rest
@@ -340,11 +387,7 @@
             }
             return;
         }
-        const inputType = e.target instanceof HTMLInputElement ? e.target.type : null;
-        const typing =
-            e.target instanceof HTMLTextAreaElement ||
-            (inputType !== null && !["range", "checkbox", "radio"].includes(inputType));
-        if (e.altKey || e.defaultPrevented || typing) return;
+        if (e.altKey || e.defaultPrevented || isTyping(e)) return;
 
         if (e.key === "Escape") {
             if (gesture) gesture = null;
@@ -356,7 +399,7 @@
         } else if (e.key === "Backspace" || e.key === "Delete") {
             if (!editor.placing) editor.removeSelected();
         } else if (e.key in arrows) {
-            if (inputType === "radio") return;
+            if (e.target instanceof HTMLInputElement && e.target.type === "radio") return;
             e.preventDefault();
             editor.orient(arrows[e.key]);
         } else if (e.key.toLowerCase() === "h") {
@@ -367,6 +410,9 @@
 
 <svelte:window
     onkeydown={handleKeyDown}
+    oncopy={handleCopy}
+    oncut={handleCut}
+    onpaste={handlePaste}
     onkeydowncapture={(e) => (shift = e.shiftKey)}
     onkeyupcapture={(e) => (shift = e.shiftKey)}
     onpointermovecapture={(e) => (shift = e.shiftKey)}
@@ -405,8 +451,8 @@
     </text>
 {/snippet}
 
-{#snippet body(component: ComponentView)}
-    {const { id, spec, ports } = $derived(component)}
+{#snippet body(component: Omit<ComponentView, "id">, editing = false)}
+    {const { spec, ports } = $derived(component)}
     {const bounds = $derived(editor.displayBounds(component))}
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
         <ComponentShape
@@ -414,7 +460,7 @@
             label={spec.label}
             {bounds}
             value={ports[0] && editor.signalOf(ports[0]).value}
-            editing={id === editingId}
+            {editing}
         />
     </g>
     {#if spec.label && !isLabelInside(spec.props)}
@@ -486,7 +532,7 @@
                         height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
                         fill="transparent"
                     />
-                    {@render body(component)}
+                    {@render body(component, id === editingId)}
                     {#each bitCells(bits, bounds.max.x - bounds.min.x) as cell, bit (bit)}
                         <rect
                             data-bit={bit}
@@ -649,26 +695,26 @@
                     {@render line(wire, "var(--color-foreground)", 2)}
                 {/each}
 
-                {#if editor.placing && placingShape && placingOrigin}
-                    {const { bounds, ports } = $derived(placingShape)}
+                {#if editor.placing && placingOffset}
                     <g
+                        data-testid="placing"
                         opacity="0.5"
-                        transform="translate({placingOrigin.x * GRID_SIZE} {placingOrigin.y *
+                        transform="translate({placingOffset.x * GRID_SIZE} {placingOffset.y *
                         GRID_SIZE})"
                     >
-                        <g
-                            transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y *
-                            GRID_SIZE})"
-                        >
-                            <ComponentShape props={editor.placing} {bounds} />
-                        </g>
-                        {#each ports as { x, y }, i (i)}
+                        {#each placingComponents as component, i (i)}
+                            {@render body(component)}
+                        {/each}
+                        {#each placingComponents.flatMap((c) => c.ports) as { position }, i (i)}
                             <circle
-                                cx={x * GRID_SIZE}
-                                cy={y * GRID_SIZE}
+                                cx={position.x * GRID_SIZE}
+                                cy={position.y * GRID_SIZE}
                                 r={DOT_RADIUS}
                                 fill="var(--color-port)"
                             />
+                        {/each}
+                        {#each editor.placing.wires as wire, i (i)}
+                            {@render line(wire, "var(--color-foreground)", 2)}
                         {/each}
                     </g>
                 {/if}

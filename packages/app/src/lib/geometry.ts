@@ -12,6 +12,19 @@ export function minPoint(points: Point[]): Point {
         y: Math.min(...points.map((p) => p.y)),
     };
 }
+/** The bottom right corner of the area containing all of the points. */
+export function maxPoint(points: Point[]): Point {
+    return {
+        x: Math.max(...points.map((p) => p.x)),
+        y: Math.max(...points.map((p) => p.y)),
+    };
+}
+export function midpoint(a: Point, b: Point): Point {
+    return {
+        x: (a.x + b.x) / 2,
+        y: (a.y + b.y) / 2,
+    };
+}
 /** Limits an offset so that something with the given top left corner stays on the canvas. */
 export function keepOnCanvas(offset: Point, min: Point): Point {
     return { x: Math.max(offset.x, -min.x), y: Math.max(offset.y, -min.y) };
