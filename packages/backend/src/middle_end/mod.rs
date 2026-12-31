@@ -231,14 +231,9 @@ impl MiddleRepr {
             return Err(ReprEditErr::CircuitDoesNotExist);
         }
 
-        let user = self.physical.iter()
-            .filter(|&(k, _)| k != key)
-            .find(|(_, area)| area.components.values().any(|c| match c.inner {
-                PhysicalComponentEnum::Subcircuit(s) => s.key() == key,
-                _ => false,
-            }));
-        if let Some((_, area)) = user {
-            return Err(ReprEditErr::CircuitInUse(area.name.clone()));
+        if let Some((user, _)) = self.engine.graphs.iter().find(|&(_, g)| g.uses_subcircuit(key)) {
+            let area_name = self.physical[user].name.clone();
+            return Err(ReprEditErr::CircuitInUse(area_name));
         }
 
         self.engine.remove_circuit(key);
