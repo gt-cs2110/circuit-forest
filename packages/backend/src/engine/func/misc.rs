@@ -18,16 +18,22 @@ impl Component for Subcircuit {
         let graph = &graphs[self.key];
 
         let mut entries: Vec<_> = graph.functions.values()
-            .filter_map(|f| match f.func {
-                ComponentFn::Input(n)  => Some(PortProperties { ty: PortType::Input,  bitsize: n.get_bitsize() }),
-                ComponentFn::Output(n) => Some(PortProperties { ty: PortType::Output, bitsize: n.get_bitsize() }),
-                _ => None
+            .filter_map(|f| {
+                let props = match f.func {
+                    ComponentFn::Input(n)  => Some(PortProperties { ty: PortType::Input,  bitsize: n.get_bitsize() }),
+                    ComponentFn::Output(n) => Some(PortProperties { ty: PortType::Output, bitsize: n.get_bitsize() }),
+                    _ => None
+                }?;
+
+                Some((f.order.expect("function node to have an order"), props))
             })
             .collect();
+        
         // Fixed order
-        entries.sort_by_key(|p| p.ty);
-
-        entries
+        entries.sort_by_key(|p| p.0);
+        entries.into_iter()
+            .map(|(_, p)| p)
+            .collect()
     }
 
     fn initialize_inner_state(&self, graphs: &CircuitGraphMap) -> Option<InnerFunctionState> {
@@ -35,7 +41,6 @@ impl Component for Subcircuit {
     }
 
     fn run_inner(&self, ctx: RunContext<'_>) -> Vec<PortUpdate> {
-        // FIXME: This assumes that the order of inputs doesn't change between run.
         let Some(InnerFunctionState::Subcircuit(st)) = ctx.inner_state else {
             unreachable!("Subcircuit's inner state was unexpectedly not a CircuitState");
         };

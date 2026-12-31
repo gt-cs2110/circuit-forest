@@ -6,6 +6,7 @@
 //! - [`FunctionNode`]: Nodes which represent components
 
 use std::collections::HashSet;
+use std::num::NonZero;
 use std::ops::{Index, IndexMut};
 
 use slotmap::{SlotMap, new_key_type};
@@ -63,6 +64,13 @@ pub struct FunctionNode {
     pub(crate) port_props: Vec<PortProperties>,
     // Value nodes each port is connected to (if connected to a port).
     pub(crate) links: Vec<Option<ValueKey>>,
+    /// A monotonic index which allows functions to be ordered.
+    /// This is particularly useful for ordering inputs and outputs
+    /// (especially for the purposes of subcircuits).
+    /// 
+    /// This value is set when it is added to a [`CircuitGraph`],
+    /// and is `None` otherwise.
+    pub(crate) order: Option<NonZero<usize>>,
 }
 impl FunctionNode {
     /// Creates a new function node with the specified component function type.
@@ -70,17 +78,18 @@ impl FunctionNode {
         let port_props = func.ports(graphs);
         let links = vec![None; port_props.len()];
         
-        Self { func, links, port_props }
+        Self { func, links, port_props, order: None }
     }
 }
 
 /// A circuit structure.
-#[derive(Default)]
 pub struct CircuitGraph {
     /// All value nodes of the circuit.
     pub(crate) values: SlotMap<ValueKey, ValueNode>,
     /// All function nodes of the circuit.
     pub(crate) functions: SlotMap<FunctionKey, FunctionNode>,
+    /// Monotonic order index counter, used to assign order values to functions.
+    order_index: NonZero<usize>,
 }
 impl CircuitGraph {
     /// Adds a new value node to the graph and returns its index.
@@ -90,7 +99,10 @@ impl CircuitGraph {
 
     /// Adds a new function node to the graph (using the provided component function)
     /// and returns its index.
-    pub fn add_function(&mut self, node: FunctionNode) -> FunctionKey {
+    pub fn add_function(&mut self, mut node: FunctionNode) -> FunctionKey {
+        node.order.replace(self.order_index);
+        self.order_index = self.order_index.checked_add(1).unwrap();
+
         self.functions.insert(node)
     }
 
@@ -205,6 +217,15 @@ impl CircuitGraph {
     }
 }
 
+impl Default for CircuitGraph {
+    fn default() -> Self {
+        Self {
+            values: Default::default(),
+            functions: Default::default(),
+            order_index: NonZero::new(1).unwrap()
+        }
+    }
+}
 impl Index<ValueKey> for CircuitGraph {
     type Output = ValueNode;
 
