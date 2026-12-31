@@ -1,7 +1,6 @@
 use crate::engine::{CircuitKey, func};
 use crate::middle_end::func::{ComponentBounds, PhysicalComponent, PhysicalInitContext, RelativeComponentBounds};
 
-// FIXME: This deser def'n no longer works
 /// A subcircuit component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 pub struct Subcircuit {
