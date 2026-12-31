@@ -112,6 +112,9 @@ impl WireGraph {
             MeshKey::Conn(k) => self.conns.get(&k).is_some_and(|n| !n.is_empty()),
         }
     }
+    fn contains_edge(&self, p: MeshKey, q: MeshKey) -> bool {
+        self.components.contains_edge(p, q)
+    }
     fn add_edge(&mut self, pk: MeshKey, qk: MeshKey, vf: &mut impl ValueFinalizer) -> bool {
         if pk == qk || self.components.contains_edge(pk, qk) {
             return false;
@@ -361,10 +364,13 @@ impl WireSet {
     /// If addition was not possible (e.g., if edge already exists or if port already exists as a node),
     /// this returns None. Otherwise, this returns the value key of the new port.
     pub fn add_port(&mut self, c: Coord, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> bool {
-        let succ = self.graph.add_edge(c.into(), (key, index).into(), vf);
+        let port = (key, index).into();
+        let succ = !self.graph.contains_edge(c.into(), port);
         if succ {
             // If point is in middle of wire, split it
             self.split_all_at(c);
+            assert!(self.graph.add_edge(c.into(), port, vf));
+            vf.connect(self.find_key(c).unwrap(), &[port]);
         }
         succ
     }
@@ -405,7 +411,7 @@ impl WireSet {
         for w in removed {
             let [l, r] = w.endpoints();
 
-            assert!(self.graph.remove_edge(l.into(), q.into(), vf));
+            assert!(self.graph.remove_edge(l.into(), r.into(), vf), "could not remove wire {l:?}-{r:?}");
             self.graph.join_at(l);
             self.graph.join_at(r);
         }
@@ -480,6 +486,14 @@ impl WireSet {
                     })
                     .map(move |w| (w, vk))
             })
+    }
+
+    /// Checks whether the two points are connected in the wire set.
+    #[allow(unused)]
+    pub fn is_connected(&self, p: MeshKey, q: MeshKey) -> bool {
+        self.graph.find_key(p)
+            .zip(self.graph.find_key(q))
+            .is_some_and(|(p, q)| p == q)
     }
 }
 
@@ -811,7 +825,7 @@ mod tests {
         assert_graph_nodes(&ws, [n10, n13, n01, n31]);
 
         let [e0, e1] = [(n10, n13), (n01, n31)];
-        assert_graph_edges(&ws, [vec![e0, e1]]);
+        assert_graph_edges(&ws, [vec![e0], vec![e1]]);
     }
 
     #[test]
@@ -1141,5 +1155,32 @@ mod tests {
         // Delete tunnel:
         assert!(ws.remove_tunnel(t1, tun, &mut value_keygen));
         assert_eq!(value_keygen.len(), 1);
+    }
+
+    #[test]
+    fn wireset_tunnel_then_dc() {
+        let mut value_keygen = Keygen::new();
+        let mut comp_keygen = Keygen::new();
+        let mut tunnel_gen = StringInterner::default();
+        let mut ws = WireSet::default();
+
+        let [n00, n01, n10, n11] = [(1, 1), (1, 2), (3, 2), (3, 3)];
+        
+        // Setup:
+        let tun = tunnel_gen.add_ref("tunnel!!!");
+        let [t1, t2] = [comp_keygen.gen_key(), comp_keygen.gen_key()];
+        assert!(ws.add_tunnel(n00, t1, tun, &mut value_keygen));
+        assert!(ws.add_tunnel(n11, t2, tun, &mut value_keygen));
+        assert_connected(&ws, n00, n11);
+
+        assert!(ws.add_wire(Wire::from_endpoints(n00, n01).unwrap(), &mut value_keygen));
+        assert!(ws.add_wire(Wire::from_endpoints(n10, n11).unwrap(), &mut value_keygen));
+        assert_connected(&ws, n01, tun);
+        assert_connected(&ws, n11, tun);
+
+        // Delete tunnel:
+        assert!(ws.remove_tunnel(t1, tun, &mut value_keygen));
+        assert_not_connected(&ws, n00, n11);
+        assert_eq!(value_keygen.len(), 2);
     }
 }
