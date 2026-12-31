@@ -1,0 +1,133 @@
+// Prevents an extra console window on Windows in release mode.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! Circuits themselves are handled in WebAssembly (see `packages/wasm`), so this just provides OS access for saving files and whatnot.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
+
+fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
+    let item = |id: &str, text: &str, accelerator: Option<&str>| {
+        MenuItem::with_id(app, id, text, true, accelerator)
+    };
+    let separator = PredefinedMenuItem::separator(app)?;
+
+    let new_window = item("new-window", "New Window", Some("CmdOrCtrl+N"))?;
+    let open = item("open", "Open...", Some("CmdOrCtrl+O"))?;
+    let save = item("save", "Save", Some("CmdOrCtrl+S"))?;
+
+    // These zoom the canvas. The whole interface has a separate setting in the app.
+    let zoom_reset = item("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?;
+    let zoom_in = item("zoom-in", "Zoom In", Some("CmdOrCtrl+="))?;
+    let zoom_out = item("zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?;
+
+    let create_file = |last: &dyn IsMenuItem<Wry>| {
+        let items: [&dyn IsMenuItem<Wry>; 6] =
+            [&new_window, &separator, &open, &save, &separator, last];
+        Submenu::with_items(app, "&File", true, &items)
+    };
+    let create_view = |fullscreen: &dyn IsMenuItem<Wry>| {
+        let items: [&dyn IsMenuItem<Wry>; 5] =
+            [&zoom_reset, &zoom_in, &zoom_out, &separator, fullscreen];
+        Submenu::with_items(app, "&View", true, &items)
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        let menu = Menu::default(app)?;
+        // The default menus are App, File, Edit, View, Window, and Help.
+        for (position, submenu) in [
+            (
+                1,
+                create_file(&PredefinedMenuItem::close_window(app, None)?)?,
+            ),
+            (3, create_view(&PredefinedMenuItem::fullscreen(app, None)?)?),
+        ] {
+            menu.remove_at(position)?;
+            menu.insert(&submenu, position)?;
+        }
+        Ok(menu)
+    }
+    // The predefined items for windows don't work on Linux, so those are handled below instead.
+    #[cfg(not(target_os = "macos"))]
+    {
+        let edit = Submenu::with_items(
+            app,
+            "&Edit",
+            true,
+            &[
+                &PredefinedMenuItem::undo(app, None)?,
+                &PredefinedMenuItem::redo(app, None)?,
+                &separator,
+                &PredefinedMenuItem::cut(app, None)?,
+                &PredefinedMenuItem::copy(app, None)?,
+                &PredefinedMenuItem::paste(app, None)?,
+                &PredefinedMenuItem::select_all(app, None)?,
+            ],
+        )?;
+        let window = Submenu::with_items(
+            app,
+            "&Window",
+            true,
+            &[
+                &item("minimize", "Minimize", None)?,
+                &item("maximize", "Maximize", None)?,
+                &separator,
+                &item("close", "Close", None)?,
+            ],
+        )?;
+        let file = create_file(&item("exit", "Exit", None)?)?;
+        let view = create_view(&item("fullscreen", "Full Screen", Some("F11"))?)?;
+        Menu::with_items(app, &[&file, &edit, &view, &window])
+    }
+}
+
+fn open_window(app: &AppHandle) {
+    static COUNT: AtomicUsize = AtomicUsize::new(1);
+
+    let app = app.clone();
+    // On Windows, creating a window directly in an event handler deadlocks.
+    tauri::async_runtime::spawn(async move {
+        let mut config = app.config().app.windows[0].clone();
+        config.label = format!("window-{}", COUNT.fetch_add(1, Ordering::Relaxed));
+        let window = WebviewWindowBuilder::from_config(&app, &config).and_then(|b| b.build());
+        if let Err(e) = window {
+            eprintln!("failed to open window: {e}");
+        }
+    });
+}
+
+/// Handles menu items which apply to a single window.
+fn handle_window_event(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
+    match id {
+        "minimize" => window.minimize(),
+        "maximize" if window.is_maximized()? => window.unmaximize(),
+        "maximize" => window.maximize(),
+        "fullscreen" => window.set_fullscreen(!window.is_fullscreen()?),
+        "close" => window.close(),
+        // The rest are handled by the frontend (see `menu.ts`).
+        _ => window.emit_to(window.label(), "menu", id),
+    }
+}
+
+fn main() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_dialog::init())
+        .menu(create_menu)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "exit" => app.exit(0),
+            "new-window" => open_window(app),
+            id => {
+                let windows = app.webview_windows();
+                let focused = windows.values().find(|w| w.is_focused().unwrap_or(false));
+                if let Some(Err(e)) = focused.map(|w| handle_window_event(w, id)) {
+                    eprintln!("failed to handle menu item {id}: {e}");
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to run app");
+}

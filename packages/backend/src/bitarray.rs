@@ -659,11 +659,25 @@ impl BitArray {
         Self { data, spec, len: self.len }
     }
 
-    pub(crate) fn short_circuits(self, occupied: u64) -> Option<u64> {
-        let not_z = !self.is(BitState::Imped) & self.norm_mask();
+    /// Determines whether joining the two arrays would cause a short.
+    pub(crate) fn shorts_on(self, rhs: BitArray) -> bool {
+        // Shorting rules are as follows, for any bit state a:
+        // Z join a => no short
+        // a join Z => no short
+        // a join a => no short
+        // a join b (a != b) => short
 
-        // Short circuit if multiple bits have non-Z
-        (occupied & not_z == 0).then_some(occupied | not_z)
+        let any_imped = self.is(BitState::Imped) | rhs.is(BitState::Imped);
+        let mask = self.norm_mask();
+
+        // Ignore cases where Z appear on either side:
+        let ldata = self.data & !any_imped & mask;
+        let lspec = self.spec & !any_imped & mask;
+        let rdata = rhs.data & !any_imped & mask;
+        let rspec = rhs.spec & !any_imped & mask;
+        
+        // Check if any are non-equal:
+        ldata != rdata || lspec != rspec
     }
 }
 impl From<BitState> for BitArray {
@@ -910,6 +924,25 @@ mod tests {
         let actual = a.join(b);
         let expected = e;
         assert_comprehensive(a, b, "join", actual, expected);
+    }
+
+    #[test]
+    fn join_short_comprehensive() {
+        let a = bitarr![0, 0, 0, 0, 1, 1, 1, 1, Z, Z, Z, Z, X, X, X, X];
+        let b = bitarr![0, 1, Z, X, 0, 1, Z, X, 0, 1, Z, X, 0, 1, Z, X];
+        let e =        [0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0]
+            .into_iter()
+            .rev()
+            .map(|n| n != 0)
+            .collect::<Vec<_>>();
+
+        for ((l, r), cond) in std::iter::zip(a, b).zip(e) {
+            assert_eq!(
+                BitArray::shorts_on(l.into(), r.into()),
+                cond,
+                "expected correct case for {l} join {r}"
+            );
+        }
     }
 
     #[test]

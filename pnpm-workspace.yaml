@@ -4,5 +4,6 @@ packages:
 allowBuilds:
   electron-winstaller: true
   vue-demi: true
+  wasm-pack: true
 
 nodeLinker: hoisted

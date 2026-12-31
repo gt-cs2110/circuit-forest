@@ -39,6 +39,14 @@ impl CircuitForest {
         key
     }
 
+    /// Removes a circuit from the forest, returning whether it existed.
+    ///
+    /// The circuit should not be used as a subcircuit in any other circuit.
+    pub fn remove_circuit(&mut self, key: CircuitKey) -> bool {
+        self.states.remove(key);
+        self.graphs.remove(key).is_some()
+    }
+
     /// Adds a new circuit to the forest and returns a mutable reference to it.
     pub fn new_circuit(&mut self) -> Circuit<'_> {
         let key = self.add_circuit();
