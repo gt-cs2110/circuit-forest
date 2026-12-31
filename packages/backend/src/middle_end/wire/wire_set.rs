@@ -176,13 +176,15 @@ impl WireGraph {
     /// 
     /// This function will successfully split if there is a wire at `c`
     /// which can be broken up into two parts on both sides of `c`.
-    fn split_at(&mut self, horizontal: bool, c: Coord) {
+    fn split_at(&mut self, horizontal: bool, c: Coord, vf: &mut impl ValueFinalizer) {
         if let Some(w) = self.ranges.split_wire(horizontal, c) {
             let [p, q] = w.endpoints();
 
-            assert!(self.components.insert_edge(p.into(), c.into(), InertHandle::new()));
-            assert!(self.components.insert_edge(c.into(), q.into(), InertHandle::new()));
-            assert!(self.components.remove_edge(p.into(), q.into(), InertHandle::new()));
+            // Note: A split may result in a merge in the case where `c` already exists as a node.
+            // This can be triggered if a port is added to two crossed, but disconnected wires.
+            assert!(self.components.insert_edge(p.into(), c.into(), VFAggHandler(&mut *vf)));
+            assert!(self.components.insert_edge(c.into(), q.into(), VFAggHandler(&mut *vf)));
+            assert!(self.components.remove_edge(p.into(), q.into(), VFAggHandler(vf)));
         }
     }
     /// Performs a join at the given coord,
@@ -305,9 +307,9 @@ impl WireSet {
     }
 
     /// Splits all wires at a given coord.
-    fn split_all_at(&mut self, c: Coord) {
-        self.graph.split_at(true, c);
-        self.graph.split_at(false, c);
+    fn split_all_at(&mut self, c: Coord, vf: &mut impl ValueFinalizer) {
+        self.graph.split_at(true, c, vf);
+        self.graph.split_at(false, c, vf);
     }
 
     /// Add a wire to the graph.
@@ -337,8 +339,8 @@ impl WireSet {
             .min()
             .unwrap_or(q);
 
-        self.graph.split_at(!w.horizontal, p);
-        self.graph.split_at(!w.horizontal, q);
+        self.graph.split_at(!w.horizontal, p, vf);
+        self.graph.split_at(!w.horizontal, q, vf);
 
         // p, q now only encompasses the empty space
         let w = Wire::from_endpoints(p, q).expect("wire should exist");
@@ -368,7 +370,7 @@ impl WireSet {
         let succ = !self.graph.contains_edge(c.into(), port);
         if succ {
             // If point is in middle of wire, split it
-            self.split_all_at(c);
+            self.split_all_at(c, vf);
             assert!(self.graph.add_edge(c.into(), port, vf));
             vf.connect(self.find_key(c).unwrap(), &[port]);
         }
@@ -397,8 +399,8 @@ impl WireSet {
     pub fn remove_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
         let [p, q] = w.endpoints();
         
-        self.graph.split_at(w.horizontal, p);
-        self.graph.split_at(w.horizontal, q);
+        self.graph.split_at(w.horizontal, p, vf);
+        self.graph.split_at(w.horizontal, q, vf);
 
         let removed: Vec<_> = self.graph.ranges
             .parallel_overlapping_wires(w)
@@ -1125,6 +1127,38 @@ mod tests {
         // Remove the port.
         assert!(ws.remove_port(port.0, port.1, &mut value_keygen));
         assert_graph_edges(&ws, [vec![(n00, n02)]]);
+    }
+
+    #[test]
+    fn wireset_cross_port() {
+        let mut value_keygen = Keygen::new();
+        let mut comp_keygen = Keygen::new();
+        let mut ws = WireSet::default();
+
+        let [_, n01, _, n10, n11, n12, _, n21, _] = [
+            (0, 0), (0, 1), (0, 2),
+            (1, 0), (1, 1), (1, 2),
+            (2, 0), (2, 1), (2, 2),
+        ];
+        let port = (comp_keygen.gen_key(), 0);
+        // Test ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        // Add a cross of unconnected wires.
+        assert!(ws.add_wire(w(n10, n12), &mut value_keygen));
+        assert!(ws.add_wire(w(n01, n21), &mut value_keygen));
+        
+        assert_not_connected(&ws, n10, n01);
+        assert_graph_edges(&ws, [vec![(n10, n12)], vec![(n01, n21)]]);
+
+        // Add a port to the middle.
+        assert!(ws.add_port(n11, port.0, port.1, &mut value_keygen));
+        
+        // Adding wires should be the same because the port still exists.
+        assert_connected(&ws, n10, n01);
+        assert_graph_edges::<_, MeshKey>(&ws, [vec![
+            (n10.into(), n11.into()), (n11.into(), n12.into()),
+            (n01.into(), n11.into()), (n11.into(), n21.into()),
+            (n11.into(), port.into())
+        ]]);
     }
 
     #[test]
