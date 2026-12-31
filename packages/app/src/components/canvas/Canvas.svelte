@@ -230,6 +230,8 @@
             case "wire": {
                 const end = round(position);
                 if (equal(end, gesture.end)) break;
+                // WebKit doesn't always send pointerover events while the pointer is captured
+                hovered = null;
                 const { start } = gesture;
                 const wasStraight = gesture.end.x === start.x || gesture.end.y === start.y;
                 const horizontalFirst = wasStraight
