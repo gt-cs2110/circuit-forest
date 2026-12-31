@@ -17,6 +17,11 @@ new_key_type! {
     struct ITKey;
 }
 
+/// A forest of balanced(ish) binary search trees keyed by index position in the tree.
+///
+/// In other words, each tree (when traversed in-order) represents a sequence of nodes.
+/// The benefit of this struct is that it is cheap to split, merge, and rotate a sequence
+/// of nodes (avg. O(log n) for all).
 struct ImplicitTreap<R = SmallRng> {
     arena: SlotMap<ITKey, ITNode>,
     rng: R,
@@ -47,6 +52,8 @@ impl<R: Rng> ImplicitTreap<R> {
     }
 }
 impl ImplicitTreap {
+    /// For a given node, it finds the root of the tree the node belongs to
+    /// and its index in the tree's sequence.
     fn find_root_and_index(&self, mut k: ITKey) -> (ITKey, usize) {
         // The index is the number of nodes left of this node.
         // Everything on the left subtree is left of this node.
@@ -74,20 +81,34 @@ impl ImplicitTreap {
         self.find_root(k0) == self.find_root(k1)
     }
     /// Returns an iterator of all keys on this node's subtree
-    /// (is the node or is a descendant of the node).
+    /// (is the node or is a descendant of the node)
+    /// in sequence order.
     fn subtree_iter(&self, root: ITKey) -> impl Iterator<Item = ITKey> {
-        let mut frontier = vec![root];
+        let mut frontier = vec![(root, false)];
         std::iter::from_fn(move || {
-            let curr = frontier.pop()?;
-            // Add children:
-            let [cl, cr] = self.arena[curr].children;
-            frontier.extend(cl);
-            frontier.extend(cr);
+            loop {
+                let (curr, post) = frontier.pop()?;
+                if post {
+                    return Some(curr);
+                }
 
-            Some(curr)
+                // Readd nodes in order:
+                let [ml, mr] = self.arena[curr].children;
+                if let Some(r) = mr {
+                    frontier.push((r, false));
+                }
+                match ml {
+                    None => return Some(curr),
+                    Some(l) => {
+                        frontier.push((curr, true));
+                        frontier.push((l, false));
+                    }
+                }
+            }
         })
     }
-    /// Returns an iterator of all keys connected to this one.
+    /// Returns an iterator of all keys in the same tree as this node
+    /// in sequence order.
     fn component_iter(&self, target: ITKey) -> impl Iterator<Item = ITKey> {
         self.subtree_iter(self.find_root(target))
     }
@@ -108,7 +129,8 @@ impl ImplicitTreap {
         let r = self.find_root(target);
         let n = self.make_tree();
 
-        self.merge(r, n)
+        self.merge(r, n);
+        n
     }
     fn shift_raw(&mut self, target: ITKey) -> (ITKey, Option<ITKey>) {
         let pair @ (removed, _) = match self.is_singleton(target) {
@@ -346,7 +368,7 @@ impl<N, A> AggHandle for InertHandle<N, A> {
     fn split(
         &mut self,
         _: Self::Agg,
-        _: impl IntoIterator <Item = Self::Node>,
+        _: impl IntoIterator<Item = Self::Node>,
     ) -> (Self::Agg, Self::Agg) {
         panic!("no aggregates should be split")
     }
@@ -535,7 +557,8 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
             .filter_map(|[l, r]| (l == r).then_some(l))
     }
     fn component_edges(&self, p: N) -> impl Iterator<Item = [N; 2]>
-        where N: Ord
+    where
+        N: Ord,
     {
         let pk = self.link[[p, p]];
         self.treap
@@ -758,14 +781,15 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
     }
 
     pub fn all_edges(&self) -> impl Iterator<Item = (Vec<[N; 2]>, &A)> {
-        self.inner.agg.iter()
-            .map(|(k, (extra, agg))| {
-                let edges = self.inner.component_edges(self.inner.link.right[k][L])
-                    .chain(extra.iter().copied())
-                    .collect();
+        self.inner.agg.iter().map(|(k, (extra, agg))| {
+            let edges = self
+                .inner
+                .component_edges(self.inner.link.right[k][L])
+                .chain(extra.iter().copied())
+                .collect();
 
-                (edges, agg)
-            })
+            (edges, agg)
+        })
     }
 }
 impl<N: Hash + Eq + Copy, A> Default for DynGraph<N, A> {
@@ -778,62 +802,254 @@ impl<N: Hash + Eq + Copy, A> Default for DynGraph<N, A> {
 
 #[cfg(test)]
 mod test {
-    use crate::graph::ImplicitTreap;
+    use std::collections::HashSet;
+
+    use rand::SeedableRng;
+    use rand::rngs::SmallRng;
+
+    use crate::graph::{ITKey, ImplicitTreap};
+
+    /// Creates a new implicit treap with a fixed random seed.
+    fn fixed_treap() -> ImplicitTreap {
+        ImplicitTreap::with_rng(SmallRng::seed_from_u64(14))
+    }
+    /// Creates the sequence of a full tree in a treap forest.
+    fn seq(treap: &ImplicitTreap, target: ITKey) -> Vec<ITKey> {
+        treap.component_iter(target).collect()
+    }
+    /// Creates the sequence for all trees in a treap forest.
+    fn seq_all(treap: &ImplicitTreap) -> HashSet<Vec<ITKey>> {
+        treap
+            .arena
+            .iter()
+            .filter(|(_, n)| n.parent.is_none())
+            .map(|(k, _)| seq(treap, k))
+            .collect()
+    }
+    /// Asserts the treap has the specified sequences.
+    fn assert_seq_all(treap: &ImplicitTreap, groups: impl IntoIterator<Item = Vec<ITKey>>) {
+        assert_eq!(seq_all(treap), HashSet::from_iter(groups))
+    }
+
+    fn merge_from_seq(treap: &mut ImplicitTreap, seq: &[ITKey]) {
+        for &[l, r] in seq.array_windows() {
+            treap.merge(l, r);
+        }
+    }
 
     #[test]
-    fn treap() {
-        let mut treap = ImplicitTreap::default();
+    fn test_treap_conn() {
+        let mut treap = fixed_treap();
+        let ks: [_; 8] = std::array::from_fn(|_| treap.make_tree());
 
+        treap.merge(ks[0], ks[1]);
+        treap.merge(ks[2], ks[3]);
+        treap.merge(ks[4], ks[5]);
+        treap.merge(ks[6], ks[7]);
+
+        treap.merge(ks[0], ks[3]);
+        treap.merge(ks[4], ks[6]);
+
+        assert!(treap.connected(ks[0], ks[3]));
+        assert!(treap.connected(ks[1], ks[2]));
+        assert!(treap.connected(ks[0], ks[1]));
+        assert!(treap.connected(ks[4], ks[5]));
+        assert!(treap.connected(ks[5], ks[6]));
+        assert!(treap.connected(ks[6], ks[7]));
+
+        let (r0, i) = treap.find_root_and_index(ks[0]);
+        assert_eq!(i, 0);
+        assert_eq!(treap.find_root_and_index(ks[1]), (r0, 1));
+        assert_eq!(treap.find_root_and_index(ks[2]), (r0, 2));
+        assert_eq!(treap.find_root_and_index(ks[3]), (r0, 3));
+
+        let (r1, i) = treap.find_root_and_index(ks[4]);
+        assert_eq!(i, 0);
+        assert_eq!(treap.find_root_and_index(ks[5]), (r1, 1));
+        assert_eq!(treap.find_root_and_index(ks[6]), (r1, 2));
+        assert_eq!(treap.find_root_and_index(ks[7]), (r1, 3));
+    }
+    #[test]
+    fn test_treap_split_merge() {
+        let mut treap = fixed_treap();
         let ks: [_; 10] = std::array::from_fn(|_| treap.make_tree());
-        println!("{treap:?}\n");
+        assert_seq_all(&treap, ks.map(|n| vec![n]));
 
         treap.merge(ks[0], ks[9]);
         treap.merge(ks[1], ks[8]);
         treap.merge(ks[2], ks[7]);
         treap.merge(ks[3], ks[6]);
         treap.merge(ks[4], ks[5]);
-        // [0, 9], [1, 8], [2, 7], [3, 6], [4, 5]
+        assert_seq_all(
+            &treap,
+            [
+                vec![ks[0], ks[9]],
+                vec![ks[1], ks[8]],
+                vec![ks[2], ks[7]],
+                vec![ks[3], ks[6]],
+                vec![ks[4], ks[5]],
+            ],
+        );
 
         treap.merge(ks[5], ks[0]);
         treap.merge(ks[6], ks[1]);
-        // [4, 5, 0, 9], [3, 6, 1, 8], [2, 7]
+        assert_seq_all(
+            &treap,
+            [
+                vec![ks[4], ks[5], ks[0], ks[9]],
+                vec![ks[3], ks[6], ks[1], ks[8]],
+                vec![ks[2], ks[7]],
+            ],
+        );
 
         treap.split(ks[3], 3);
+        assert_seq_all(
+            &treap,
+            [
+                vec![ks[4], ks[5], ks[0], ks[9]],
+                vec![ks[3], ks[6], ks[1]],
+                vec![ks[8]],
+                vec![ks[2], ks[7]],
+            ],
+        );
 
         treap.merge(ks[3], ks[2]);
         treap.merge(ks[8], ks[5]);
-        // [8, 4, 5, 0, 9], [3, 6, 1, 2, 7]
-        println!("{treap:?}\n");
+        assert_seq_all(
+            &treap,
+            [
+                vec![ks[8], ks[4], ks[5], ks[0], ks[9]],
+                vec![ks[3], ks[6], ks[1], ks[2], ks[7]],
+            ],
+        );
+
+        // Assert all children and parents are correct:
+        for k in treap.arena.keys() {
+            if let Some(p) = treap.arena[k].parent {
+                let [ml, mr] = treap.arena[p].children;
+                assert!(
+                    ml.zip(mr).is_none_or(|(l, r)| l != r),
+                    "children should not be the same"
+                );
+                assert!(
+                    ml == Some(k) || mr == Some(k),
+                    "one of the children of parent {p:?} should be {k:?}"
+                );
+            }
+        }
     }
 
     #[test]
-    fn treap_log() {
-        let mut treap = ImplicitTreap::default();
+    fn test_treap_split_merge_useless() {
+        let mut treap = fixed_treap();
+        let ks: [_; 4] = std::array::from_fn(|_| treap.make_tree());
 
-        let mut last = treap.make_tree();
-        for _ in 1..100_000 {
-            let curr = treap.make_tree();
-            treap.merge(last, curr);
-            last = curr;
+        let init_seq = [ks[2], ks[3], ks[0], ks[1]];
+        merge_from_seq(&mut treap, &init_seq);
+        assert_seq_all(&treap, [init_seq.to_vec()]);
+
+        let root = treap.find_root(ks[0]);
+        for i in 0..3 {
+            for j in 0..3 {
+                assert_eq!(
+                    treap.merge(ks[i], ks[j]),
+                    root,
+                    "Merge of {:?} and {:?} should have done nothing to tree",
+                    ks[i],
+                    ks[j]
+                );
+                assert_seq_all(&treap, [init_seq.to_vec()]);
+            }
         }
 
-        let root = treap.find_root(last);
-        let mut frontier = vec![(root, 0)];
-        let mut i = 0;
-        while i < frontier.len() {
-            let (n, l) = frontier[i];
-            frontier.extend({
-                treap.arena[n]
-                    .children
-                    .into_iter()
-                    .flatten()
-                    .map(|c| (c, l + 1))
-            });
+        assert!(treap.split(ks[0], 0).is_none());
+        assert!(treap.split(ks[0], 4).is_none());
+    }
+    #[test]
+    fn test_treap_push_shift() {
+        let mut treap = fixed_treap();
+        let ks: [_; 5] = std::array::from_fn(|_| treap.make_tree());
 
-            i += 1;
-        }
+        let init_seq = vec![ks[2], ks[3], ks[0], ks[1]];
+        merge_from_seq(&mut treap, &init_seq);
+        assert_seq_all(&treap, [init_seq, vec![ks[4]]]);
 
-        println!("done");
-        println!("{:?}", frontier.last());
+        let ks4 = treap.push(ks[0]);
+        let ks5 = treap.push(ks[1]);
+        let ks6 = treap.push(ks[2]);
+        let ks7 = treap.push(ks[3]);
+        assert_eq!(
+            seq(&treap, ks[0]),
+            vec![ks[2], ks[3], ks[0], ks[1], ks4, ks5, ks6, ks7]
+        );
+
+        let (removed, removed_from) = treap.shift_raw(ks[0]);
+        assert_eq!(removed, ks[2]);
+        assert!(!treap.arena.contains_key(ks[2]));
+        assert_eq!(treap.find_root(ks[3]), removed_from.unwrap());
+
+        assert!(treap.is_singleton(ks[4]));
+        let (removed, removed_from) = treap.shift_raw(ks[4]);
+        assert_eq!(removed, ks[4]);
+        assert!(!treap.arena.contains_key(ks[4]));
+        assert!(removed_from.is_none());
+    }
+    #[test]
+    fn test_treap_split_on() {
+        let mut treap = fixed_treap();
+        let ks: [_; 6] = std::array::from_fn(|_| treap.make_tree());
+
+        let init_seq = [ks[2], ks[3], ks[4], ks[0], ks[5], ks[1]];
+        merge_from_seq(&mut treap, &init_seq);
+        assert_seq_all(&treap, [init_seq.to_vec()]);
+
+        let (ml, r) = treap.split_on(ks[4]);
+        assert_eq!(ml.unwrap(), treap.find_root(ks[2]));
+        assert_eq!(r, treap.find_root(ks[4]));
+        assert_seq_all(&treap, [init_seq[..2].to_vec(), init_seq[2..].to_vec()]);
+
+        let (ml, r1) = treap.split_on(ks[4]);
+        assert!(ml.is_none());
+        assert_eq!(r1, r);
+        assert_seq_all(&treap, [init_seq[..2].to_vec(), init_seq[2..].to_vec()]);
+    }
+
+    #[test]
+    fn test_treap_rotate() {
+        let mut treap = fixed_treap();
+        let ks: [_; 6] = std::array::from_fn(|_| treap.make_tree());
+
+        let init_seq = [ks[2], ks[3], ks[4], ks[0], ks[5], ks[1]];
+        merge_from_seq(&mut treap, &init_seq);
+        assert_seq_all(&treap, [init_seq.to_vec()]);
+
+        // No op rotates:
+        let r = treap.rotate_first(ks[2]);
+        assert_seq_all(&treap, [init_seq.to_vec()]);
+        assert_eq!(r, treap.find_root(ks[2]));
+        let r = treap.rotate_last(ks[1]);
+        assert_seq_all(&treap, [init_seq.to_vec()]);
+        assert_eq!(r, treap.find_root(ks[1]));
+
+        treap.rotate_first(ks[4]);
+        assert_seq_all(&treap, [vec![ks[4], ks[0], ks[5], ks[1], ks[2], ks[3]]]);
+
+        treap.rotate_last(ks[0]);
+        assert_seq_all(&treap, [vec![ks[5], ks[1], ks[2], ks[3], ks[4], ks[0]]]);
+
+        treap.rotate(ks[0], 1);
+        assert_seq_all(&treap, [vec![ks[1], ks[2], ks[3], ks[4], ks[0], ks[5]]]);
+        treap.rotate(ks[0], 2);
+        assert_seq_all(&treap, [vec![ks[3], ks[4], ks[0], ks[5], ks[1], ks[2]]]);
+        treap.rotate(ks[0], 3);
+        assert_seq_all(&treap, [vec![ks[5], ks[1], ks[2], ks[3], ks[4], ks[0]]]);
+        treap.rotate(ks[0], 4);
+        assert_seq_all(&treap, [vec![ks[4], ks[0], ks[5], ks[1], ks[2], ks[3]]]);
+        treap.rotate(ks[0], 5);
+        assert_seq_all(&treap, [vec![ks[3], ks[4], ks[0], ks[5], ks[1], ks[2]]]);
+        treap.rotate(ks[0], 6);
+        assert_seq_all(&treap, [vec![ks[3], ks[4], ks[0], ks[5], ks[1], ks[2]]]);
+        treap.rotate(ks[0], 0);
+        assert_seq_all(&treap, [vec![ks[3], ks[4], ks[0], ks[5], ks[1], ks[2]]]);
     }
 }
