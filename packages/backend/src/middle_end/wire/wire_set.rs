@@ -329,15 +329,14 @@ impl WireSet {
             .map(|w| w.endpoints()[1])
             .max()
             .unwrap_or(p);
-        
-        if p >= q {
-            return false;
-        }
-
         let q = self.graph.ranges.parallel_wires_at(q, w.horizontal())
             .map(|w| w.endpoints()[0])
             .min()
             .unwrap_or(q);
+
+        if p >= q {
+            return false;
+        }
 
         self.graph.split_at(!w.horizontal, p, vf);
         self.graph.split_at(!w.horizontal, q, vf);
