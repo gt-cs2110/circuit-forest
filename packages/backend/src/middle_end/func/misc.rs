@@ -1,7 +1,6 @@
 use crate::engine::{CircuitKey, func};
-use crate::middle_end::func::{PhysicalComponent, PhysicalInitContext, RelativeComponentBounds};
+use crate::middle_end::func::{PhysicalComponent, PhysicalInitContext, RelativeComponentBounds, empty_struct_serde};
 
-// FIXME: This deser def'n no longer works
 /// A subcircuit component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 pub struct Subcircuit {
@@ -68,8 +67,9 @@ mod subcircuit_serde {
 
 /// Text.
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
-#[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Text;
+empty_struct_serde!(Text);
+
 impl PhysicalComponent for Text {
     fn init_engine(&self) -> Option<func::ComponentFn> {
         None
