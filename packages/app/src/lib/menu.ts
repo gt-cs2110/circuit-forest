@@ -1,7 +1,17 @@
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-export type MenuAction = "open" | "save" | "zoom-reset" | "zoom-in" | "zoom-out";
+export type MenuAction =
+    | "open"
+    | "save"
+    | "delete"
+    | "select-all"
+    | "new-circuit"
+    | "duplicate-circuit"
+    | "delete-circuit"
+    | "zoom-reset"
+    | "zoom-in"
+    | "zoom-out";
 
 /** Returns a clenaup function. */
 export function onMenu(handlers: Partial<Record<MenuAction, () => void>>) {

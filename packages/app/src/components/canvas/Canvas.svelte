@@ -20,7 +20,7 @@
         toggleableBits,
     } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
-    import { commitFocused } from "@/lib/focus";
+    import { commitFocused, isTextField } from "@/lib/focus";
     import {
         add,
         boundsOf,
@@ -267,7 +267,7 @@
     /** What was right-clicked is already selected by the time this runs. */
     function handleContextMenu(e: MouseEvent) {
         // Text fields have their own menu
-        if (isTyping(e)) return;
+        if (isTextField(e.target)) return;
         e.preventDefault();
         if (gesture || editor.placing) {
             gesture = null;
@@ -396,18 +396,29 @@
     const zoomIn = () => zoomBy(1, pointer ?? undefined);
     const zoomOut = () => zoomBy(-1, pointer ?? undefined);
     const zoomReset = () => zoomTo(0, pointer ?? undefined);
-    onMount(() => onMenu({ "zoom-in": zoomIn, "zoom-out": zoomOut, "zoom-reset": zoomReset }));
 
-    function isTyping({ target }: Event) {
-        return (
-            target instanceof HTMLTextAreaElement ||
-            (target instanceof HTMLInputElement &&
-                !["range", "checkbox", "radio"].includes(target.type))
-        );
+    function handleDelete() {
+        // This is deprecated, but nothing else can delete text in a way that can be undone
+        if (isTextField(document.activeElement)) document.execCommand("delete");
+        else if (!gesture && !editor.placing) editor.removeSelected();
     }
+    function handleSelectAll() {
+        if (isTextField(document.activeElement)) document.activeElement.select();
+        else if (!gesture && !editor.placing) editor.selectAll();
+    }
+    onMount(() =>
+        onMenu({
+            delete: handleDelete,
+            "select-all": handleSelectAll,
+            "zoom-in": zoomIn,
+            "zoom-out": zoomOut,
+            "zoom-reset": zoomReset,
+        }),
+    );
+
     /** Returns whether anything was copied. */
     function handleCopy(e: ClipboardEvent) {
-        if (isTyping(e) || gesture) return false;
+        if (isTextField(e.target) || gesture) return false;
         const text = editor.copySelected();
         if (text === null) return false;
         e.preventDefault();
@@ -418,7 +429,7 @@
         if (!editor.placing && handleCopy(e)) editor.removeSelected();
     }
     function handlePaste(e: ClipboardEvent) {
-        if (isTyping(e) || gesture) return;
+        if (isTextField(e.target) || gesture) return;
         e.preventDefault();
         editor.paste(e.clipboardData?.getData("text/plain") ?? "");
     }
@@ -432,7 +443,7 @@
             }
             return;
         }
-        if (e.altKey || e.defaultPrevented || isTyping(e)) return;
+        if (e.altKey || e.defaultPrevented || isTextField(e.target)) return;
 
         if (e.key === "Escape") {
             if (gesture) gesture = null;
@@ -496,9 +507,11 @@
     </text>
 {/snippet}
 
-{#snippet body(component: Omit<ComponentView, "id">, editing = false)}
-    {const { spec, ports } = $derived(component)}
-    {const bounds = $derived(editor.displayBounds(component))}
+{#snippet body(
+    { spec, ports }: Pick<ComponentView, "spec" | "ports">,
+    bounds: Bounds,
+    editing = false,
+)}
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
         <ComponentShape
             props={spec.props}
@@ -579,7 +592,7 @@
                         height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
                         fill="transparent"
                     />
-                    {@render body(component, id === editingId)}
+                    {@render body(component, bounds, id === editingId)}
                     {#each bitCells(bits, bounds.max.x - bounds.min.x) as cell, bit (bit)}
                         <rect
                             data-bit={bit}
@@ -607,7 +620,7 @@
                             : undefined
                     }
                 >
-                    {#if moved}{@render body(component)}{/if}
+                    {#if moved}{@render body(component, bounds)}{/if}
                     {#if selected}
                         <rect
                             x={bounds.min.x * GRID_SIZE}
@@ -752,7 +765,7 @@
                         GRID_SIZE})"
                     >
                         {#each placingComponents as component, i (i)}
-                            {@render body(component)}
+                            {@render body(component, component.bounds)}
                         {/each}
                         {#each placingComponents.flatMap((c) => c.ports) as { position }, i (i)}
                             <circle

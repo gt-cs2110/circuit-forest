@@ -7,7 +7,7 @@
     import StatusBar from "./components/panels/StatusBar.svelte";
     import Tabs from "./components/panels/Tabs.svelte";
     import { editor } from "./lib/editor.svelte";
-    import { commitFocused } from "./lib/focus";
+    import { commitFocused, isTextField } from "./lib/focus";
     import { onMenu } from "./lib/menu";
     import { flyAndScale } from "./lib/transitions";
 
@@ -18,6 +18,12 @@
     }
     onMount(() => onMenu({ open: () => runFileAction("open"), save: () => runFileAction("save") }));
 </script>
+
+<svelte:window
+    oncontextmenu={(e) => {
+        if (!isTextField(e.target)) e.preventDefault();
+    }}
+/>
 
 <div class="flex h-screen flex-col">
     <div class="flex min-h-0 flex-1">

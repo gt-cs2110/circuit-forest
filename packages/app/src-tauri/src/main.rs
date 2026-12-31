@@ -18,6 +18,14 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let open = item("open", "Open...", Some("CmdOrCtrl+O"))?;
     let save = item("save", "Save", Some("CmdOrCtrl+S"))?;
 
+    // The predefined items only affect text, so the frontend handles these.
+    let delete = item("delete", "Delete", None)?;
+    let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
+
+    let new_circuit = item("new-circuit", "New Circuit", None)?;
+    let duplicate_circuit = item("duplicate-circuit", "Duplicate Circuit", None)?;
+    let delete_circuit = item("delete-circuit", "Delete Circuit", None)?;
+
     // These zoom the canvas. The whole interface has a separate setting in the app.
     let zoom_reset = item("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?;
     let zoom_in = item("zoom-in", "Zoom In", Some("CmdOrCtrl+="))?;
@@ -34,6 +42,33 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         Submenu::with_items(app, "&View", true, &items)
     };
 
+    let edit = Submenu::with_items(
+        app,
+        "&Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &separator,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &delete,
+            &select_all,
+        ],
+    )?;
+    let circuit = Submenu::with_items(
+        app,
+        "&Circuit",
+        true,
+        &[
+            &new_circuit,
+            &duplicate_circuit,
+            &separator,
+            &delete_circuit,
+        ],
+    )?;
+
     #[cfg(target_os = "macos")]
     {
         let menu = Menu::default(app)?;
@@ -43,30 +78,18 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 1,
                 create_file(&PredefinedMenuItem::close_window(app, None)?)?,
             ),
+            (2, edit),
             (3, create_view(&PredefinedMenuItem::fullscreen(app, None)?)?),
         ] {
             menu.remove_at(position)?;
             menu.insert(&submenu, position)?;
         }
+        menu.insert(&circuit, 3)?;
         Ok(menu)
     }
     // The predefined items for windows don't work on Linux, so those are handled below instead.
     #[cfg(not(target_os = "macos"))]
     {
-        let edit = Submenu::with_items(
-            app,
-            "&Edit",
-            true,
-            &[
-                &PredefinedMenuItem::undo(app, None)?,
-                &PredefinedMenuItem::redo(app, None)?,
-                &separator,
-                &PredefinedMenuItem::cut(app, None)?,
-                &PredefinedMenuItem::copy(app, None)?,
-                &PredefinedMenuItem::paste(app, None)?,
-                &PredefinedMenuItem::select_all(app, None)?,
-            ],
-        )?;
         let window = Submenu::with_items(
             app,
             "&Window",
@@ -80,7 +103,7 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )?;
         let file = create_file(&item("exit", "Exit", None)?)?;
         let view = create_view(&item("fullscreen", "Full Screen", Some("F11"))?)?;
-        Menu::with_items(app, &[&file, &edit, &view, &window])
+        Menu::with_items(app, &[&file, &edit, &circuit, &view, &window])
     }
 }
 

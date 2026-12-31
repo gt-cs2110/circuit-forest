@@ -1,11 +1,11 @@
 <script lang="ts">
     import { Plus, X } from "@lucide/svelte";
     import type { CircuitId, CircuitInfo } from "circuitsim-wasm";
-    import { tick } from "svelte";
+    import { onMount, tick } from "svelte";
     import { DRAG_THRESHOLD } from "@/lib/consts";
     import { editor } from "@/lib/editor.svelte";
-    import { commitFocused } from "@/lib/focus";
-    import { showContextMenu } from "@/lib/menu";
+    import { commitFocused, isTextField } from "@/lib/focus";
+    import { onMenu, showContextMenu } from "@/lib/menu";
     import HorizontalScroll from "../layout/HorizontalScroll.svelte";
 
     function reveal(current: boolean) {
@@ -27,7 +27,7 @@
     }
     function handleContextMenu(e: MouseEvent, circuit: CircuitInfo) {
         // Text fields have their own menu
-        if (e.target instanceof HTMLInputElement) return;
+        if (isTextField(e.target)) return;
         e.preventDefault();
         stopDrag();
         commitFocused();
@@ -42,6 +42,23 @@
             },
         ]).catch((e) => editor.showError(e));
     }
+
+    /** Commits text first so that it applies to the circuit it was typed in. */
+    function runCircuitAction(action: () => void) {
+        commitFocused();
+        action();
+    }
+    onMount(() =>
+        onMenu({
+            "new-circuit": () => runCircuitAction(() => editor.addCircuit()),
+            "duplicate-circuit": () =>
+                runCircuitAction(() => editor.duplicateCircuit(editor.circuit)),
+            "delete-circuit": () =>
+                runCircuitAction(() => {
+                    if (editor.circuits.length > 1) editor.removeCircuit(editor.circuit);
+                }),
+        }),
+    );
 
     /** Where a tab was pressed, with the edges of every tab before any of them move. */
     let press: { index: number; x: number; edges: { left: number; right: number }[] } | null = null;
