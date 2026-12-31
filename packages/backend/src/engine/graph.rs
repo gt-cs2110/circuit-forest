@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::num::NonZero;
 use std::ops::{Index, IndexMut};
 
-use slotmap::{SecondaryMap, SlotMap, new_key_type};
+use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 
 use crate::engine::{CircuitGraphMap, CircuitKey};
 use crate::engine::func::{Component, ComponentFn, PortProperties};
@@ -93,7 +93,7 @@ pub struct CircuitGraph {
     /// A map which indicates how many times a subcircuit is referenced in this graph.
     /// 
     /// Note that a circuit should not be deleted unless they have no references.
-    subcircuit_refs: SecondaryMap<CircuitKey, usize>
+    subcircuit_refs: SparseSecondaryMap<CircuitKey, usize>
 }
 impl CircuitGraph {
     /// Adds a new value node to the graph and returns its index.
