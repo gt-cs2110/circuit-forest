@@ -11,7 +11,7 @@
 <footer class="flex h-6 shrink-0 items-center border-t bg-panel-light px-4 text-xs">
     <Settings />
     <div role="status" class="ml-6 flex gap-4">
-        {#each findIssues(editor.view) as issue (issue)}
+        {#each findIssues(editor.meshes) as issue (issue)}
             <span class="flex items-center gap-1.5">
                 <TriangleAlert class="size-4" color={signalColor({ value: "", issue })} />
                 {issueNames[issue]}

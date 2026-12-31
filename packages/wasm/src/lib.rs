@@ -5,6 +5,8 @@
 
 mod types;
 
+use std::collections::HashMap;
+
 use circuitsim_engine::engine::state::ValueIssue;
 use circuitsim_engine::engine::{CircuitKey, FunctionPort, ValueKey};
 use circuitsim_engine::middle_end::func::PhysicalComponentKind;
@@ -132,41 +134,20 @@ impl Project {
         Ok(self.repr.remove_circuit(Self::key(circuit)?)?)
     }
 
-    /// Simulates a circuit and returns its current contents.
+    /// Gets the layout of a circuit.
     pub fn view(&mut self, circuit: Ts<CircuitId>) -> Result<Ts<CircuitView>> {
-        let mut circuit = self.circuit(circuit)?;
-        circuit.propagate();
-
+        let circuit = self.circuit(circuit)?;
         let state = circuit.get_circuit_state();
         let wire_set = circuit.get_wire_set();
-
-        let find_issue = |key: ValueKey| {
-            let issues = state.get_issues(key);
-            if issues.contains(&ValueIssue::MismatchedBitsizes) {
-                Some(Issue::MismatchedBitsizes)
-            } else if issues.contains(&ValueIssue::ShortCircuit) {
-                Some(Issue::ShortCircuit)
-            } else if issues.contains(&ValueIssue::OscillationDetected) {
-                Some(Issue::Oscillation)
-            } else {
-                None
-            }
-        };
 
         let components = circuit.get_components()
             .map(|(key, c)| {
                 let ports = c.ports.iter()
                     .enumerate()
-                    .map(|(index, &position)| {
-                        let key = wire_set.find_key(position);
-                        let port = c.gate.map(|gate| FunctionPort { gate, index });
-                        PortView {
-                            position: position.into(),
-                            value: key.map(|k| state.get_node_value(k).to_string()).unwrap_or_default(),
-                            bitsize: port.map(|p| state.get_port_value(p).len()),
-                            driven: port.and_then(|p| circuit.get_driven_value(p)).map(|v| v.to_string()),
-                            issue: key.and_then(find_issue),
-                        }
+                    .map(|(index, &position)| PortView {
+                        position: position.into(),
+                        mesh: wire_set.find_key(position).map(Into::into),
+                        bitsize: c.gate.map(|gate| state.get_port_value(FunctionPort { gate, index }).len()),
                     })
                     .collect();
                 Ok(ComponentView {
@@ -183,14 +164,50 @@ impl Project {
             })
             .collect::<Result<_>>()?;
         let wires = wire_set.wire_values_iter()
-            .map(|(wire, key)| WireView {
-                segment: wire.into(),
-                value: state.get_node_value(key).to_string(),
-                issue: find_issue(key),
-            })
+            .map(|(wire, key)| WireView { segment: wire.into(), mesh: key.into() })
             .collect();
 
         Ok(CircuitView { components, wires }.into_ts()?)
+    }
+
+    /// Simulates a circuit and returns the state of its meshes.
+    pub fn simulate(&mut self, circuit: Ts<CircuitId>) -> Result<Ts<Meshes>> {
+        let mut circuit = self.circuit(circuit)?;
+        circuit.propagate();
+
+        let state = circuit.get_circuit_state();
+        let wire_set = circuit.get_wire_set();
+
+        let mut drivers: HashMap<ValueKey, Vec<Driver>> = wire_set.wire_values_iter()
+            .map(|(_, key)| (key, Vec::new()))
+            .collect();
+        for (_, c) in circuit.get_components() {
+            for (index, &position) in c.ports.iter().enumerate() {
+                let Some(key) = wire_set.find_key(position) else { continue };
+                let drivers = drivers.entry(key).or_default();
+                let value = c.gate.and_then(|gate| circuit.get_driven_value(FunctionPort { gate, index }));
+                if let Some(value) = value {
+                    drivers.push(Driver { position: position.into(), value: value.to_string() });
+                }
+            }
+        }
+
+        let meshes = drivers.into_iter()
+            .map(|(key, drivers)| {
+                let issues = state.get_issues(key);
+                let issue = if issues.contains(&ValueIssue::MismatchedBitsizes) {
+                    Some(Issue::MismatchedBitsizes)
+                } else if issues.contains(&ValueIssue::ShortCircuit) {
+                    Some(Issue::ShortCircuit)
+                } else if issues.contains(&ValueIssue::OscillationDetected) {
+                    Some(Issue::Oscillation)
+                } else {
+                    None
+                };
+                (key.into(), MeshView { value: state.get_node_value(key).to_string(), issue, drivers })
+            })
+            .collect();
+        Ok(Meshes(meshes).into_ts()?)
     }
 
     #[wasm_bindgen(js_name = addComponent)]

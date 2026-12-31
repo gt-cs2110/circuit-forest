@@ -4,13 +4,15 @@ import type {
     ComponentProps,
     ComponentView,
     Issue,
+    MeshId,
+    MeshView,
+    Meshes,
+    Orientation,
     Point,
-    PortView,
-    WireView,
 } from "circuitsim-wasm";
 import { add, keepOnCanvas, sub } from "./geometry";
 
-type Signal = Pick<PortView | WireView, "value" | "issue">;
+export type Signal = Pick<MeshView, "value" | "issue">;
 
 export function signalColor({ value, issue }: Signal) {
     if (issue === "MismatchedBitsizes") return "var(--color-wire-mismatch)";
@@ -41,19 +43,17 @@ export const issueNames: Record<Issue, string> = {
 };
 
 /** Every kind of issue in a circuit. */
-export function findIssues({ components, wires }: CircuitView) {
-    const signals: Signal[] = [...wires, ...components.flatMap((c) => c.ports)];
-    return new Set(signals.flatMap((s) => s.issue ?? []));
+export function findIssues(meshes: Meshes) {
+    return [...new Set([...meshes.values()].flatMap((m) => m.issue ?? []))].sort();
 }
 
 /** Values longer than this are left out of the label of a short circuit. */
 const MAX_LABEL_BITS = 4;
 
 /** Labels for the ports which cause an issue. Ports at the same point share a label. */
-export function issueLabels({ components }: CircuitView) {
+export function issueLabels({ components }: CircuitView, meshes: Meshes) {
     const points = new Map<string, { position: Point; issue: Issue; texts: Set<string> }>();
-    function add({ position, issue }: PortView, text: string) {
-        if (!issue) return;
+    function add(position: Point, issue: Issue, text: string) {
         const key = `${position.x},${position.y}`;
         const point = points.get(key) ?? { position, issue, texts: new Set() };
         point.texts.add(text);
@@ -61,11 +61,15 @@ export function issueLabels({ components }: CircuitView) {
     }
 
     for (const port of components.flatMap((c) => c.ports)) {
-        if (port.issue === "MismatchedBitsizes") {
-            if (port.bitsize !== undefined) add(port, `${port.bitsize}-bit`);
-        } else if (port.issue === "ShortCircuit" && port.driven) {
-            const fits = port.driven.length <= MAX_LABEL_BITS;
-            add(port, fits ? port.driven : issueNames.ShortCircuit);
+        const issue = port.mesh && meshes.get(port.mesh)?.issue;
+        if (issue === "MismatchedBitsizes" && port.bitsize !== undefined) {
+            add(port.position, issue, `${port.bitsize}-bit`);
+        }
+    }
+    for (const { issue, drivers } of meshes.values()) {
+        if (issue !== "ShortCircuit") continue;
+        for (const { position, value } of drivers) {
+            add(position, issue, value.length <= MAX_LABEL_BITS ? value : issueNames[issue]);
         }
     }
     return [...points.values()].map(({ position, issue, texts }) => ({
@@ -92,15 +96,8 @@ export function bitCells(count: number, componentWidth: number) {
     }));
 }
 
-/**
- * The bounds a component is displayed with.
- *
- * Probes take up the same space in the backend for any value, so this fits them to their value.
- */
-export function displayBounds({ spec, bounds, ports }: ComponentView): Bounds {
-    if (spec.props.type !== "Probe") return bounds;
-
-    const [{ position, value }] = ports;
+/** The bounds of a probe which fit its value, with its port in the middle of the side it's on. */
+export function probeBounds(position: Point, orientation: Orientation, value: string): Bounds {
     const width = Math.min(Math.max(value.length, 2), 8);
     const height = Math.max(Math.ceil(value.length / 8), 1) * 2;
     const port = {
@@ -108,7 +105,7 @@ export function displayBounds({ spec, bounds, ports }: ComponentView): Bounds {
         East: { x: width, y: height / 2 },
         South: { x: Math.floor(width / 2), y: height },
         West: { x: 0, y: height / 2 },
-    }[spec.props.orientation];
+    }[orientation];
     const min = keepOnCanvas(sub(position, port), { x: 0, y: 0 });
     return { min, max: add(min, { x: width, y: height }) };
 }
@@ -120,12 +117,12 @@ export function isLabelInside(props: ComponentProps) {
 
 /** Points where 3 or more wires or ports meet. */
 export function junctions({ components, wires }: CircuitView) {
-    const points = new Map<string, { position: Point; signal: Signal; count: number }>();
-    function add(position: Point, signal: Signal) {
+    const points = new Map<string, { position: Point; mesh: MeshId | undefined; count: number }>();
+    function add(position: Point, { mesh }: { mesh: MeshId | undefined }) {
         const key = `${position.x},${position.y}`;
         const point = points.get(key);
         if (point) point.count++;
-        else points.set(key, { position, signal, count: 1 });
+        else points.set(key, { position, mesh, count: 1 });
     }
 
     for (const wire of wires) {

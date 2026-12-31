@@ -64,7 +64,7 @@
 
     function getValue(props: ComponentProps, { ports }: ComponentView) {
         if (props.type === "Constant") return props.value;
-        return props.type === "Probe" ? ports[0].value : undefined;
+        return props.type === "Probe" ? editor.signalOf(ports[0]).value : undefined;
     }
     const binary = $derived(common(getValue));
     /** The bitsize of the smallest selected value. */

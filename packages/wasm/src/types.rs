@@ -1,6 +1,8 @@
 //! Types which are passed between Rust and TypeScript.
 
-use circuitsim_engine::engine::CircuitKey;
+use std::collections::HashMap;
+
+use circuitsim_engine::engine::{CircuitKey, ValueKey};
 use circuitsim_engine::middle_end::func::{self, Orientation, PhysicalComponentEnum};
 use circuitsim_engine::middle_end::wire::Wire;
 use circuitsim_engine::middle_end::{AddComponentArgs, ComponentKey};
@@ -16,7 +18,7 @@ use crate::Error;
 /// but the frontend should treat them as opaque.
 macro_rules! id {
     ($Id:ident, $Key:ident, $ts:literal) => {
-        #[derive(Serialize, Deserialize, Tsify, Clone, Debug)]
+        #[derive(Serialize, Deserialize, Tsify, Clone, Debug, PartialEq, Eq, Hash)]
         pub struct $Id(#[tsify(type = $ts)] String);
 
         impl From<$Key> for $Id {
@@ -37,6 +39,7 @@ macro_rules! id {
 }
 id!(CircuitId, CircuitKey, "string & { readonly __id: \"circuit\" }");
 id!(ComponentId, ComponentKey, "string & { readonly __id: \"component\" }");
+id!(MeshId, ValueKey, "string & { readonly __id: \"mesh\" }");
 
 /// A point on the grid.
 #[derive(Serialize, Deserialize, Tsify, Clone, Copy, Debug)]
@@ -218,7 +221,7 @@ pub struct CircuitInfo {
     pub name: String,
 }
 
-/// Everything needed to display a circuit.
+/// The layout of a circuit. This only changes when the circuit is edited.
 #[derive(Serialize, Tsify)]
 pub struct CircuitView {
     pub components: Vec<ComponentView>,
@@ -234,23 +237,38 @@ pub struct ComponentView {
 #[derive(Serialize, Tsify)]
 pub struct PortView {
     pub position: Point,
-    /// The bits at this port, from most to least significant (`0`, `1`, `X`, or `Z`).
-    pub value: String,
+    /// Ports and wires with the same mesh are connected, including through tunnels.
+    pub mesh: Option<MeshId>,
     /// The bitsize this port needs. Ports which work with any bitsize (e.g., tunnels) don't have this.
     pub bitsize: Option<u8>,
-    /// The bits this port is outputting, which can differ from `value` if there is a short circuit.
-    pub driven: Option<String>,
-    pub issue: Option<Issue>,
 }
 #[derive(Serialize, Tsify)]
 pub struct WireView {
     pub segment: Segment,
-    /// The bits in this wire, from most to least significant (`0`, `1`, `X`, or `Z`).
-    pub value: String,
-    pub issue: Option<Issue>,
+    pub mesh: MeshId,
 }
 
-/// A problem with everything connected to a wire or port.
+/// The state of every mesh in a circuit. This can change without the layout changing.
+#[derive(Serialize, Tsify)]
+#[serde(transparent)]
+pub struct Meshes(pub HashMap<MeshId, MeshView>);
+
+/// The state of ports and wires which are connected to each other.
+#[derive(Serialize, Tsify)]
+pub struct MeshView {
+    /// The bits in this mesh, from most to least significant (`0`, `1`, `X`, or `Z`).
+    pub value: String,
+    pub issue: Option<Issue>,
+    /// The ports which are outputting a value. Their values are different if there is a short circuit.
+    pub drivers: Vec<Driver>,
+}
+#[derive(Serialize, Tsify)]
+pub struct Driver {
+    pub position: Point,
+    pub value: String,
+}
+
+/// A problem with a mesh.
 #[derive(Serialize, Tsify, Clone, Copy)]
 pub enum Issue {
     MismatchedBitsizes,

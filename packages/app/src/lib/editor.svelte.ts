@@ -1,24 +1,30 @@
 import {
     Project,
     componentShape,
+    type Bounds,
     type CircuitId,
     type CircuitInfo,
     type CircuitView,
     type ComponentId,
     type ComponentProps,
     type ComponentSpec,
+    type ComponentView,
     type Handedness,
     type Items,
+    type MeshId,
+    type Meshes,
     type Orientation,
     type Point,
     type Segment,
 } from "circuitsim-wasm";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
-import { toggleableBits } from "./display";
+import { probeBounds, toggleableBits, type Signal } from "./display";
 import { openFile, saveFile } from "./files";
 import { add, keepOnCanvas, minPoint, wireId, type WireId } from "./geometry";
 import { withBitsize } from "./palette";
+
+const floating: Signal = { value: "", issue: undefined };
 
 const opposite: Record<Handedness, Handedness> = { TopLeft: "DownRight", DownRight: "TopLeft" };
 
@@ -61,6 +67,7 @@ class Editor {
     circuits = $state.raw<CircuitInfo[]>([]);
     circuit = $state.raw<CircuitInfo>()!;
     view = $state.raw<CircuitView>({ components: [], wires: [] });
+    meshes = $state.raw<Meshes>(new Map());
     viewport = $state.raw(new Viewport());
 
     /** The component being placed. */
@@ -92,6 +99,23 @@ class Editor {
         this.show(this.#project.addCircuit());
     }
 
+    // SIMULATION
+
+    /** Gets the value of a port or wire. Ports which can't connect to anything are floating. */
+    signalOf({ mesh }: { mesh: MeshId | undefined }): Signal {
+        return (mesh && this.meshes.get(mesh)) ?? floating;
+    }
+    /**
+     * Gets the bounds a component is displayed with.
+     *
+     * Probes take up the same space in the backend for any value, so this fits them to their value.
+     */
+    displayBounds({ spec: { props }, bounds, ports }: ComponentView): Bounds {
+        if (props.type !== "Probe") return bounds;
+        const [port] = ports;
+        return probeBounds(port.position, props.orientation, this.signalOf(port).value);
+    }
+
     // CIRCUITS
 
     /** Switches to a circuit and gets its latest state. */
@@ -105,6 +129,7 @@ class Editor {
         this.circuits = this.#project.circuits();
         this.circuit = this.circuits.find((c) => c.id === id)!;
         this.view = this.#project.view(id);
+        this.meshes = this.#project.simulate(id);
         this.viewport = viewport;
 
         // Edits can merge or split wires, so some of the selected ones may no longer exist.
