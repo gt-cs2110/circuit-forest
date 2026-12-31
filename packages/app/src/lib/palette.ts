@@ -20,6 +20,8 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Constant", value: "0", orientation },
             { type: "Probe", bitsize, orientation },
             { type: "Tunnel", orientation },
+            { type: "Power" },
+            { type: "Ground" },
         ],
     },
     {

@@ -137,8 +137,22 @@
         <rect width={w} height={h} rx={G} />
     {:else if props.type === "Pin"}
         <rect width={w} height={h} rx={props.is_input ? 0 : G} stroke-width="2" />
+    {:else if props.type === "Power"}
+        <path
+            d="M 0 0 H {w} M {w / 2} 0 V {h}"
+            fill="none"
+            stroke="var(--color-wire-high)"
+            stroke-width="2"
+        />
+    {:else if props.type === "Ground"}
+        <path
+            d="M {w / 2} 0 V {h / 2} M 0 {h / 2} H {w} L {w / 2} {h} Z"
+            fill="none"
+            stroke="var(--color-wire-low)"
+            stroke-width="2"
+        />
     {:else}
-        <!-- TODO: splitter, power, ground -->
+        <!-- TODO: splitter -->
         <rect width={w} height={h} />
         {@render text(typeName(props)[0], w / 2, h / 2)}
     {/if}
