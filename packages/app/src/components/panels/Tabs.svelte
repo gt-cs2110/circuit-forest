@@ -1,16 +1,46 @@
 <script lang="ts">
     import { Plus, X } from "@lucide/svelte";
-    import type { CircuitId } from "circuitsim-wasm";
+    import type { CircuitId, CircuitInfo } from "circuitsim-wasm";
     import { tick } from "svelte";
     import { DRAG_THRESHOLD } from "@/lib/consts";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
+    import { showContextMenu } from "@/lib/menu";
     import HorizontalScroll from "../layout/HorizontalScroll.svelte";
 
     function reveal(current: boolean) {
         return (node: HTMLElement) => {
             if (current) node.scrollIntoView({ block: "nearest", inline: "nearest" });
         };
+    }
+
+    /** The tab being renamed and what has been typed so far. */
+    let renaming = $state.raw<{ id: CircuitId; name: string } | null>(null);
+
+    function startRenaming({ id, name }: CircuitInfo) {
+        renaming = { id, name };
+    }
+    function finishRenaming(circuit: CircuitInfo) {
+        const name = renaming?.name.trim();
+        renaming = null;
+        if (name && name !== circuit.name) editor.renameCircuit(circuit.id, name);
+    }
+    function handleContextMenu(e: MouseEvent, circuit: CircuitInfo) {
+        // Text fields have their own menu
+        if (e.target instanceof HTMLInputElement) return;
+        e.preventDefault();
+        stopDrag();
+        commitFocused();
+        showContextMenu([
+            { text: "Rename", action: () => startRenaming(circuit) },
+            { text: "Duplicate", action: () => editor.duplicateCircuit(circuit) },
+            { item: "Separator" },
+            {
+                text: "Delete",
+                enabled: editor.circuits.length > 1,
+                action: () => editor.removeCircuit(circuit),
+            },
+        ]).catch((e) => editor.showError(e));
     }
 
     /** Where a tab was pressed, with the edges of every tab before any of them move. */
@@ -27,7 +57,8 @@
         id: CircuitId,
         index: number,
     ) {
-        if (e.button !== 0) return;
+        // Control-clicking opens the context menu on macOS
+        if (e.button !== 0 || e.ctrlKey) return;
         const list = e.currentTarget.parentElement!.parentElement!;
         const start = list.getBoundingClientRect().left;
         // tabs have fractional widths. avoid rounding with this
@@ -86,6 +117,7 @@
         {#each editor.circuits as circuit, i (circuit.id)}
             {const dragged = $derived(drag?.from === i)}
             {const current = $derived(circuit.id === editor.circuit.id)}
+            {const draft = $derived(renaming?.id === circuit.id ? renaming.name : null)}
             <div
                 {@attach reveal(current)}
                 class={[
@@ -97,25 +129,55 @@
                     drag && !dragged && "transition-[translate]",
                 ]}
                 style:translate={drag ? `${shift(i)}px` : undefined}
+                role="presentation"
+                oncontextmenu={(e) => handleContextMenu(e, circuit)}
             >
                 <button
                     type="button"
                     aria-current={current}
-                    class="h-full cursor-pointer px-6 -outline-offset-1"
+                    class={[
+                        "h-full cursor-pointer px-6 whitespace-pre -outline-offset-1",
+                        draft !== null && "invisible",
+                    ]}
                     onclick={() => editor.show(circuit.id)}
                     onpointerdown={(e) => handlePointerDown(e, circuit.id, i)}
                     onpointermove={handlePointerMove}
                     onpointerup={() => handlePointerUp(circuit.id)}
                     onpointercancel={stopDrag}
+                    ondblclick={() => startRenaming(circuit)}
                 >
-                    {circuit.name}
+                    {draft ?? circuit.name}
                 </button>
+                {#if draft !== null}
+                    <!-- The hidden name behind this sizes the tab -->
+                    <input
+                        type="text"
+                        aria-label="Rename {circuit.name}"
+                        value={draft}
+                        spellcheck={false}
+                        class="absolute inset-0 w-full px-5 text-center"
+                        oninput={(e) =>
+                            (renaming = { id: circuit.id, name: e.currentTarget.value })
+                        }
+                        onkeydown={(e) => {
+                            if (e.isComposing) return;
+                            if (e.key === "Escape") renaming = null;
+                            else if (e.key === "Enter") e.currentTarget.blur();
+                        }}
+                        onblur={() => finishRenaming(circuit)}
+                        {@attach (field) => {
+                            field.focus();
+                            field.select();
+                        }}
+                    />
+                {/if}
                 <button
                     type="button"
                     aria-label="Delete {circuit.name}"
                     title="Delete"
                     disabled={editor.circuits.length === 1}
                     class="absolute inset-y-0 right-0.5 my-auto size-4.5 cursor-pointer p-0.5 opacity-0 group-hover:opacity-50 focus-visible:opacity-50 enabled:hover:text-error disabled:invisible"
+                    hidden={draft !== null}
                     onclick={() => editor.removeCircuit(circuit)}
                 >
                     <X size={14} />

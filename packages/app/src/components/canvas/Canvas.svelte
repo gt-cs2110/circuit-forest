@@ -37,7 +37,7 @@
         wirePath,
         type WireId,
     } from "@/lib/geometry";
-    import { onMenu } from "@/lib/menu";
+    import { onMenu, showContextMenu } from "@/lib/menu";
     import { zoomBy, zoomScale, zoomTo } from "@/lib/zoom";
     import Combobox from "../fields/Combobox.svelte";
     import LiveTextarea from "../fields/LiveTextarea.svelte";
@@ -155,6 +155,9 @@
         const rect = container.getBoundingClientRect();
         return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     }
+    const isMac = navigator.userAgent.includes("Mac");
+    /** Whether this opens a context menu. Control-clicking does on macOS. */
+    const isSecondary = (e: MouseEvent) => e.button === 2 || (isMac && e.button === 0 && e.ctrlKey);
     const isAdditive = (e: MouseEvent) => e.shiftKey || e.metaKey || e.ctrlKey;
 
     function startGesture(e: PointerEvent, next: Gesture) {
@@ -170,7 +173,7 @@
         commitFocused();
         inspected = null;
 
-        if (gesture) {
+        if (gesture || isSecondary(e)) {
             e.stopPropagation();
         } else if (e.button === 1 || (e.button === 0 && e.metaKey && e.target === container)) {
             e.stopPropagation();
@@ -255,6 +258,48 @@
         editor.viewport.clearSelection();
         editor.viewport.components.add(component.id);
         editingId = component.id;
+    }
+    function selectWire(id: WireId) {
+        if (editor.viewport.wires.has(id)) return;
+        editor.viewport.clearSelection();
+        editor.viewport.wires.add(id);
+    }
+    /** What was right-clicked is already selected by the time this runs. */
+    function handleContextMenu(e: MouseEvent) {
+        // Text fields have their own menu
+        if (isTyping(e)) return;
+        e.preventDefault();
+        if (gesture || editor.placing) {
+            gesture = null;
+            editor.placing = null;
+            return;
+        }
+        if (e.target === container) editor.viewport.clearSelection();
+
+        const { selectedComponents: components, selectedWires: wires } = editor;
+        if (components.length + wires.length === 0) {
+            const selectAll = { text: "Select All", action: () => editor.selectAll() };
+            showContextMenu([{ item: "Paste" }, { item: "Separator" }, selectAll]).catch((e) =>
+                editor.showError(e),
+            );
+            return;
+        }
+
+        const [{ id, spec } = {}] = components;
+        const editable =
+            components.length === 1 && wires.length === 0 && spec && isLabelInside(spec.props);
+        const edit = {
+            text: spec?.props.type === "Tunnel" ? "Edit Name" : "Edit Text",
+            action: () => (editingId = id ?? null),
+        };
+        showContextMenu([
+            ...(editable ? [edit, { item: "Separator" } as const] : []),
+            { item: "Cut" },
+            { item: "Copy" },
+            { item: "Paste" },
+            { item: "Separator" },
+            { text: "Delete", action: () => editor.removeSelected() },
+        ]).catch((e) => editor.showError(e));
     }
 
     function handlePointerMove(e: PointerEvent) {
@@ -486,6 +531,7 @@
     onpointercancel={() => (gesture = null)}
     onpointerleave={() => (pointer = null)}
     ondblclick={handleDoubleClick}
+    oncontextmenu={handleContextMenu}
     onwheel={handleWheel}
 >
     <svg class="pointer-events-none absolute inset-0 size-full">
@@ -523,6 +569,7 @@
                     data-component={id}
                     class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
                     onpointerdown={(e) => handleComponentDown(e, id)}
+                    oncontextmenu={() => selectComponent(id, false)}
                 >
                     <!-- rectangular hitbox -->
                     <rect
@@ -597,6 +644,7 @@
                             stroke-width="4"
                             class={[shift && !editor.placing && "cursor-pointer"]}
                             onpointerdown={(e) => handlePortDown(e, id, position)}
+                            oncontextmenu={() => selectComponent(id, false)}
                             onpointerover={() => (hovered = { port: position })}
                         />
                     {/each}
@@ -623,6 +671,7 @@
                     data-wire={wireId(segment)}
                     class={[moved && "opacity-50", shift && !editor.placing && "cursor-pointer"]}
                     onpointerdown={(e) => handleWireDown(e, segment)}
+                    oncontextmenu={() => selectWire(wireId(segment))}
                     onpointerover={() => (hovered = { wire: wireId(segment) })}
                 >
                     {@render line(segment, color, width)}

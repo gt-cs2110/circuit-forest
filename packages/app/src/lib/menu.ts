@@ -1,3 +1,4 @@
+import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 export type MenuAction = "open" | "save" | "zoom-reset" | "zoom-in" | "zoom-out";
@@ -8,4 +9,15 @@ export function onMenu(handlers: Partial<Record<MenuAction, () => void>>) {
         handlers[e.payload]?.(),
     );
     return () => void unlisten.then((f) => f());
+}
+
+let contextMenu: Menu | undefined;
+
+/** Opens a native menu at the pointer. */
+export async function showContextMenu(items: NonNullable<MenuOptions["items"]>) {
+    // Menus can still be open or running an action after `popup` resolves, so this closes the last one instead.
+    const previous = contextMenu;
+    contextMenu = await Menu.new({ items });
+    await previous?.close();
+    await contextMenu.popup();
 }

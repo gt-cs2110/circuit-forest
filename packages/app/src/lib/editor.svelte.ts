@@ -156,8 +156,26 @@ class Editor {
     addCircuit() {
         this.#edit(() => this.show(this.#project.addCircuit()));
     }
-    renameCircuit(name: string) {
-        return this.#edit(() => this.#project.renameCircuit(this.circuit.id, name));
+    renameCircuit(id: CircuitId, name: string) {
+        return this.#edit(() => this.#project.renameCircuit(id, name));
+    }
+    duplicateCircuit({ id, name }: CircuitInfo) {
+        const names = new Set(this.circuits.map((c) => c.name));
+        let copyName = `${name} Copy`;
+        for (let n = 2; names.has(copyName); n++) copyName = `${name} Copy ${n}`;
+
+        const index = this.circuits.findIndex((c) => c.id === id);
+        this.#edit(() => {
+            const { components, wires } = this.#project.view(id);
+            const copy = this.#project.addCircuit();
+            this.#project.renameCircuit(copy, copyName);
+            this.#project.moveCircuit(copy, index + 1);
+            this.#project.addItems(copy, {
+                components: components.map((c) => c.spec),
+                wires: wires.map((w) => w.segment),
+            });
+            this.show(copy);
+        });
     }
     moveCircuit(id: CircuitId, index: number) {
         if (this.circuits[index]?.id === id) return;
@@ -193,6 +211,11 @@ class Editor {
 
     get #selected(): Items {
         return { components: [...this.viewport.components], wires: this.selectedWires };
+    }
+
+    selectAll() {
+        for (const { id } of this.view.components) this.viewport.components.add(id);
+        for (const { segment } of this.view.wires) this.viewport.wires.add(wireId(segment));
     }
 
     /** Adds what's being placed, moved by an offset, and selects it. */

@@ -135,7 +135,7 @@
             <TextField
                 label="Name"
                 value={editor.circuit.name}
-                oncommit={(name) => editor.renameCircuit(name)}
+                oncommit={(name) => editor.renameCircuit(editor.circuit.id, name)}
             />
         {/key}
     </div>
