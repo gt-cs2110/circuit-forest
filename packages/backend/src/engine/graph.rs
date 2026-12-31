@@ -269,11 +269,7 @@ impl CircuitGraph {
     /// Clears all ports from a function node.
     pub fn clear_edges(&mut self, gate: FunctionKey) {
         for index in 0..self.functions[gate].links.len() {
-            let Some(node) = self.functions[gate].links[index].take() else { continue };
-
-            let result = self.values[node].links.remove(&FunctionPort { gate, index });
-            debug_assert!(result, "Gate should've been removed from assigned value node");
-            self.recalculate_bitsize(node);
+            self.disconnect(FunctionPort { gate, index });
         }
     }
 
