@@ -575,37 +575,35 @@
                     />
                 {/each}
 
-                {#if !delta}
-                    {#each
-                        issueLabels(editor.view) as {
-                            position,
-                            issue,
-                            text,
-                        } (`${position.x},${position.y}`)
-                    }
-                        {const width = $derived(text.length * 6 + 6)}
-                        <g
-                            data-testid="issue-label"
-                            transform="translate({position.x * GRID_SIZE} {position.y * GRID_SIZE -
-                            18})"
+                {#each
+                    issueLabels(editor.view) as {
+                        position,
+                        issue,
+                        text,
+                    } (`${position.x},${position.y}`)
+                }
+                    {const width = $derived(text.length * 6 + 6)}
+                    <g
+                        data-testid="issue-label"
+                        transform="translate({position.x * GRID_SIZE} {position.y * GRID_SIZE -
+                        18})"
+                    >
+                        <rect
+                            x={-width / 2}
+                            y={-7}
+                            {width}
+                            height={14}
+                            rx={3}
+                            fill={signalColor({ value: "", issue })}
+                        />
+                        <text
+                            text-anchor="middle"
+                            class="translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
                         >
-                            <rect
-                                x={-width / 2}
-                                y={-7}
-                                {width}
-                                height={14}
-                                rx={3}
-                                fill={signalColor({ value: "", issue })}
-                            />
-                            <text
-                                text-anchor="middle"
-                                class="translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
-                            >
-                                {text}
-                            </text>
-                        </g>
-                    {/each}
-                {/if}
+                            {text}
+                        </text>
+                    </g>
+                {/each}
 
                 {#if hoverPoint}
                     <circle
