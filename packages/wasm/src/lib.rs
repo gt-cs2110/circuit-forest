@@ -87,7 +87,6 @@ impl Project {
         // Placing these panics until their `init_bounds` is implemented.
         for component in file.circuits.iter().flat_map(|c| &c.components) {
             match component.name {
-                PhysicalComponentKind::Text => return Err(Error::UnsupportedComponent("Text")),
                 PhysicalComponentKind::Subcircuit => return Err(Error::UnsupportedComponent("Subcircuit")),
                 _ => {}
             }

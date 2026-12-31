@@ -10,7 +10,7 @@
     } from "circuitsim-wasm";
     import { onMount } from "svelte";
     import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP } from "@/lib/consts";
-    import { junctions, valueColor } from "@/lib/display";
+    import { isLabelInside, junctions, valueColor } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
     import {
@@ -266,7 +266,9 @@
             }
             return;
         }
-        const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
+        const typing =
+            e.target instanceof HTMLTextAreaElement ||
+            (e.target instanceof HTMLInputElement && e.target.type !== "range");
         if (e.altKey || e.defaultPrevented || typing) return;
 
         if (e.key === "Escape") {
@@ -324,7 +326,7 @@
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
         <ComponentShape props={spec.props} label={spec.label} {bounds} value={ports[0]?.value} />
     </g>
-    {#if spec.label && spec.props.type !== "Tunnel"}
+    {#if spec.label && !isLabelInside(spec.props)}
         {@render label(spec.label, spec.labelLocation, bounds)}
     {/if}
 {/snippet}

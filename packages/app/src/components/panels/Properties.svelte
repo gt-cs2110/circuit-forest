@@ -1,7 +1,13 @@
 <script lang="ts">
-    import type { ComponentProps, ComponentSpec, Handedness, Orientation } from "circuitsim-wasm";
+    import type {
+        Alignment,
+        ComponentProps,
+        ComponentSpec,
+        Handedness,
+        Orientation,
+    } from "circuitsim-wasm";
     import type { Snippet } from "svelte";
-    import { typeName } from "@/lib/display";
+    import { isLabelInside, typeName } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { gateKinds, getBitsize, withBitsize } from "@/lib/palette";
     import NumberField from "../fields/NumberField.svelte";
@@ -18,6 +24,11 @@
     const handednesses: { label: string; value: Handedness }[] = [
         { label: "Top/Left", value: "TopLeft" },
         { label: "Bottom/Right", value: "DownRight" },
+    ];
+    const alignments: { label: string; value: Alignment }[] = [
+        { label: "Left", value: "Left" },
+        { label: "Center", value: "Center" },
+        { label: "Right", value: "Right" },
     ];
     const gates = gateKinds.map((kind) => ({ label: kind.toUpperCase(), value: kind }));
 
@@ -36,7 +47,7 @@
         return { value: values.every((v) => v === values[0]) ? values[0] : undefined };
     }
     const labelLocation = $derived(
-        common((p, spec) => (p.type === "Tunnel" ? undefined : spec.labelLocation)),
+        common((p, spec) => (isLabelInside(p) ? undefined : spec.labelLocation)),
     );
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
@@ -44,6 +55,7 @@
     const inputs = $derived(common((p) => ("n_inputs" in p ? p.n_inputs : undefined)));
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
+    const alignment = $derived(common((p) => (p.type === "Text" ? p.alignment : undefined)));
     const binary = $derived(common((p) => (p.type === "Constant" ? p.value : undefined)));
     const decimal = $derived(
         common((p) => {
@@ -102,8 +114,9 @@
     {#if only}
         {#key only.id}
             <TextField
-                label="Label"
+                label={only.spec.props.type === "Text" ? "Text" : "Label"}
                 value={only.spec.label}
+                multiline={only.spec.props.type === "Text"}
                 oncommit={(label) => editor.updateSelected((s) => ({ ...s, label }))}
             />
         {/key}
@@ -175,6 +188,16 @@
             value={handedness.value}
             onselect={(handedness) =>
                 editor.updateSelectedProps((p) => ("handedness" in p ? { ...p, handedness } : p))
+            }
+        />
+    {/if}
+    {#if alignment}
+        <Segmented
+            label="Alignment"
+            options={alignments}
+            value={alignment.value}
+            onselect={(alignment) =>
+                editor.updateSelectedProps((p) => (p.type === "Text" ? { ...p, alignment } : p))
             }
         />
     {/if}

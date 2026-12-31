@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Bounds, ComponentProps, Orientation } from "circuitsim-wasm";
-    import { BUBBLE_SIZE, GRID_SIZE as G } from "@/lib/consts";
+    import { BUBBLE_SIZE, GRID_SIZE as G, LINE_HEIGHT } from "@/lib/consts";
     import { typeName } from "@/lib/display";
     import { isHorizontal } from "@/lib/geometry";
     import BitText from "./BitText.svelte";
@@ -62,6 +62,12 @@
             [0, cross],
         ]);
     }
+
+    const alignments = {
+        Left: { x: 0, anchor: "start" },
+        Center: { x: 0.5, anchor: "middle" },
+        Right: { x: 1, anchor: "end" },
+    } as const;
 
     const opposite = { East: "West", West: "East", North: "South", South: "North" } as const;
 
@@ -151,6 +157,32 @@
             stroke="var(--color-wire-low)"
             stroke-width="2"
         />
+    {:else if props.type === "Text"}
+        <g stroke="none" class="pointer-events-none fill-foreground font-mono text-xs select-none">
+            {#if label}
+                {const { x, anchor } = $derived(alignments[props.alignment])}
+                {const lines = $derived(label.split("\n"))}
+                {#each lines as line, i (i)}
+                    <text
+                        x={x * w}
+                        y={h / 2 + (i - (lines.length - 1) / 2) * LINE_HEIGHT * G}
+                        text-anchor={anchor}
+                        class="translate-y-[0.5cap] whitespace-pre"
+                    >
+                        {line}
+                    </text>
+                {/each}
+            {:else}
+                <text
+                    x={w / 2}
+                    y={h / 2}
+                    text-anchor="middle"
+                    class="translate-y-[0.5cap] font-serif text-xl font-bold"
+                >
+                    T
+                </text>
+            {/if}
+        </g>
     {:else}
         <!-- TODO: splitter -->
         <rect width={w} height={h} />

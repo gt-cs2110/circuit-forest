@@ -20,6 +20,11 @@ export function typeName(props: ComponentProps) {
     }
 }
 
+/** Whether a component displays its label as its content instead of next to it. */
+export function isLabelInside(props: ComponentProps) {
+    return props.type === "Tunnel" || props.type === "Text";
+}
+
 /** Points where 3 or more wires or ports meet. */
 export function junctions({ components, wires }: CircuitView) {
     const points = new Map<string, { position: Point; value: string; count: number }>();

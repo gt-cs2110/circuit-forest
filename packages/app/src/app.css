@@ -158,7 +158,8 @@
     body {
         @apply bg-canvas-background text-foreground select-none;
     }
-    input {
+    input,
+    textarea {
         @apply select-text;
     }
 

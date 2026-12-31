@@ -42,6 +42,10 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Decoder", selsize: 1, orientation, handedness },
         ],
     },
+    {
+        category: "Misc",
+        items: [{ type: "Text", alignment: "Center" }],
+    },
 ];
 
 export function getBitsize(props: ComponentProps) {
