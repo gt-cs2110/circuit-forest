@@ -101,21 +101,21 @@
         return keepOnCanvas(offset, minPoint([min, ...placingShape.ports]));
     });
 
-    /** where a new wire would start from the hovered port or wire */
-    const hoverPoint = $derived.by(() => {
-        if (!hovered || !pointer || gesture || editor.placing) return null;
-
-        // Check that the hovered item wasn't removed
+    /** whether the hovered port or wire still exists. separate so that it isn't checked on every move. */
+    const hoveredExists = $derived.by(() => {
+        if (!hovered) return false;
         if ("port" in hovered) {
             const { port } = hovered;
-            if (!editor.view.components.some((c) => c.ports.some((p) => equal(p.position, port))))
-                return null;
-            return port;
+            return editor.view.components.some((c) => c.ports.some((p) => equal(p.position, port)));
         }
         const { wire } = hovered;
-        if (editor.viewport.wires.has(wire)) return null;
-        if (!editor.view.wires.some((w) => wireId(w.segment) === wire)) return null;
-        return round(toGrid(pointer));
+        return editor.view.wires.some((w) => wireId(w.segment) === wire);
+    });
+    /** where a new wire would start from the hovered port or wire */
+    const hoverPoint = $derived.by(() => {
+        if (!hovered || !hoveredExists || !pointer || gesture || editor.placing) return null;
+        if ("port" in hovered) return hovered.port;
+        return editor.viewport.wires.has(hovered.wire) ? null : round(toGrid(pointer));
     });
 
     function toPixels(e: MouseEvent): Point {
