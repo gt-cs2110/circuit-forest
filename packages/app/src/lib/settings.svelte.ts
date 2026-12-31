@@ -27,7 +27,10 @@ function loadSidebarWidth(side: Side) {
 class Settings {
     #theme = $state(loadTheme());
     #interfaceScale = $state(loadInterfaceScale());
-    #sidebarWidths = $state({ left: loadSidebarWidth("left"), right: loadSidebarWidth("right") });
+    #sidebarWidths = $state.deep({
+        left: loadSidebarWidth("left"),
+        right: loadSidebarWidth("right"),
+    });
 
     constructor() {
         document.documentElement.dataset.theme = this.#theme;

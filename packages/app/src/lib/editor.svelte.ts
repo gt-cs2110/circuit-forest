@@ -59,7 +59,7 @@ class Editor {
     placing = $state.raw<ComponentProps | null>(null);
     defaultBitsize = $state(1);
     zoomLevel = $state(0);
-    canvasSize = $state({ width: 0, height: 0 });
+    canvasSize = $state.deep({ width: 0, height: 0 });
     dirty = $state(false);
     error = $state<string | null>(null);
 
