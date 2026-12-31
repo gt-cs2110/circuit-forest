@@ -211,6 +211,32 @@ mod tests {
     }
 
     #[test]
+    fn mismatched_bitsizes() {
+        let mut forest = CircuitForest::new();
+        let mut circuit = forest.new_circuit();
+
+        let wire = circuit.add_value_node();
+        let gates = [
+            circuit.add_function_node(func::Constant::new(bitarr![1, 1])),
+            circuit.add_function_node(func::Not::new(1)),
+        ];
+        let mismatched = |circuit: &mut Circuit<'_>| {
+            circuit.propagate();
+            circuit.state().get_issues(wire).contains(&ValueIssue::MismatchedBitsizes)
+        };
+
+        circuit.connect_one(wire, FunctionPort { gate: gates[0], index: 0 });
+        assert!(!mismatched(&mut circuit));
+        circuit.connect_one(wire, FunctionPort { gate: gates[1], index: 0 });
+        assert!(mismatched(&mut circuit));
+
+        circuit.remove_function_node(gates[1]);
+        assert!(!mismatched(&mut circuit));
+        circuit.remove_function_node(gates[0]);
+        assert!(!mismatched(&mut circuit), "wire with no connections should not have mismatched bitsizes");
+    }
+
+    #[test]
     fn delay_conflict() {
         let mut forest = CircuitForest::new();
         let mut circuit = forest.new_circuit();

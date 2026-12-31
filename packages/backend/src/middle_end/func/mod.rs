@@ -17,6 +17,37 @@ pub use gates::*;
 
 use crate::middle_end::{Axis, AxisDelta, Coord, CoordDelta, MiddleCircuit};
 
+/// Implements Serialize and Deserialize for ZSTs similarly to `struct X {}`,
+/// rather than its default behavior (acting like `null`).
+/// 
+/// Implementation may be a lil cursed, but that's neither here nor there :)
+macro_rules! empty_struct_serde {
+    ($Ty:ident) => {
+        #[cfg(feature = "serde")]
+        impl serde::Serialize for $Ty {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                #[derive(serde::Serialize)]
+                struct $Ty {}
+
+                ($Ty {}).serialize(serializer)
+            }
+        }
+        #[cfg(feature = "serde")]
+        impl<'de> serde::Deserialize<'de> for $Ty {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                    {
+                        #[derive(serde::Deserialize)]
+                        struct $Ty {}
+
+                        $Ty::deserialize(deserializer)
+                    }.map(|_| $Ty)
+
+            }
+        }
+    };
+}
+use empty_struct_serde;
+
 /// Helper which rotates a coordinate around the origin to match the provided orientation.
 /// 
 /// By default, components are defined as having east orientation with down-right handedness.
@@ -56,8 +87,20 @@ pub struct InvalidNum(());
 #[expect(missing_docs)]
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Clone, Copy, Default)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub enum Orientation {
     North, South, #[default] East, West
+}
+impl Orientation {
+    /// Inverts the orientation.
+    pub fn invert(self) -> Self {
+        match self {
+            Self::North => Self::South,
+            Self::South => Self::North,
+            Self::East => Self::West,
+            Self::West => Self::East,
+        }
+    }
 }
 impl TryFrom<u8> for Orientation {
     type Error = InvalidNum;
@@ -86,6 +129,7 @@ impl TryFrom<u8> for Orientation {
 /// We will refer to this as the "chiral" port.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Clone, Copy, Default)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub enum Handedness {
     /// Left-handedness.
     /// 

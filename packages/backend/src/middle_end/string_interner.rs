@@ -18,6 +18,7 @@ fn process(s: &str) -> &str {
 }
 impl StringInterner {
     /// Gets the symbol for the tunnel (if it is defined).
+    #[expect(unused)]
     pub fn get(&self, s: &str) -> Option<TunnelSymbol> {
         self.map.get(process(s)).map(|&(s, _)| s)
     }

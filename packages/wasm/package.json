@@ -1,0 +1,12 @@
+{
+    "name": "circuitsim-wasm-build",
+    "version": "0.1.0",
+    "private": true,
+    "scripts": {
+        "build": "wasm-pack build --target web --release",
+        "build:debug": "wasm-pack build --target web --dev"
+    },
+    "devDependencies": {
+        "wasm-pack": "^0.15.2"
+    }
+}

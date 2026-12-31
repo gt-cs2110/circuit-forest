@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
+use circuitsim_engine::middle_end::func::{Ground, Orientation, Power};
 use circuitsim_engine::middle_end::serialize::{CircuitFile, SerdeError};
+use circuitsim_engine::middle_end::{AddComponentArgs, MiddleRepr};
 
 const LATCHES: &str = include_str!("serialize/latches.sim");
 
@@ -65,5 +67,25 @@ fn read_test_sim_simple_and() -> Result<(), SerdeError> {
     let loaded = CircuitFile::read_sim_file(&path)?;
 
     assert_eq!(parsed, loaded);
+    Ok(())
+}
+
+#[test]
+fn save_load_components_without_properties() -> Result<(), SerdeError> {
+    let mut repr = MiddleRepr::new();
+    let key = repr.add_circuit("main");
+    let mut circuit = repr.circuit(key);
+    for (inner, origin) in [(Power.into(), (5, 5)), (Ground.into(), (10, 5))] {
+        circuit.add_component(AddComponentArgs {
+            inner,
+            label: "",
+            label_location: Orientation::North,
+            origin,
+        })?;
+    }
+
+    let file = repr.to_circuit_file()?;
+    let reloaded = MiddleRepr::try_from(CircuitFile::from_sim(&file.to_sim()?)?)?;
+    assert_eq!(reloaded.to_circuit_file()?.circuits, file.circuits);
     Ok(())
 }

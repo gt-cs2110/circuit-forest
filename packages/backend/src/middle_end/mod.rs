@@ -8,9 +8,10 @@
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use thiserror::Error;
 
+use crate::bitarray::{BitArray, BitState};
 use crate::engine::debug::DebugMap;
-use crate::engine::{Circuit, CircuitForest, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
-use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, coord_add};
+use crate::engine::{Circuit, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
+use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, RelativeComponentBounds, coord_add};
 use crate::middle_end::string_interner::StringInterner;
 use crate::middle_end::wire::{ValueFinalizer, Wire, WireSet};
 
@@ -39,7 +40,9 @@ type ComponentMap = SlotMap<ComponentKey, ComponentProps>;
 #[cfg_attr(feature="serde", derive(serde::Deserialize), serde(try_from = "serialize::CircuitFile"))]
 pub struct MiddleRepr {
     engine: CircuitForest,
-    physical: SecondaryMap<CircuitKey, CircuitArea>
+    physical: SecondaryMap<CircuitKey, CircuitArea>,
+    /// The order circuits are displayed and saved in.
+    order: Vec<CircuitKey>
 }
 impl std::fmt::Debug for MiddleRepr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -132,9 +135,29 @@ pub enum ReprEditErr {
     #[error("component is out of bounds")]
     ComponentOutOfBounds,
     
-    /// Component being specified doesn't exist (so it cannot be removed).
+    /// Component being specified doesn't exist (so it cannot be edited or removed).
     #[error("component does not exist")]
     ComponentDoesNotExist,
+
+    /// Wire is out of bounds (so it cannot be moved).
+    #[error("wire is out of bounds")]
+    WireOutOfBounds,
+
+    /// Circuit being specified doesn't exist.
+    #[error("circuit does not exist")]
+    CircuitDoesNotExist,
+
+    /// Circuit is used as a subcircuit in another circuit (so it cannot be removed).
+    #[error("circuit is used as a subcircuit in \"{0}\"")]
+    CircuitInUse(String),
+
+    /// Circuit cannot have an empty name.
+    #[error("circuit name cannot be empty")]
+    CircuitNameEmpty,
+
+    /// Circuits are referred to by name when saved, so names have to be unique.
+    #[error("a circuit named \"{0}\" already exists")]
+    CircuitNameTaken(String),
 }
 
 /// A mutable view of a middle-end circuit,
@@ -159,8 +182,64 @@ impl MiddleRepr {
             ..Default::default()
         };
         self.physical.insert(ck, area);
+        self.order.push(ck);
 
         ck
+    }
+
+    /// Iterates over the key and name of every circuit, in the order they are displayed.
+    pub fn circuits(&self) -> impl Iterator<Item = (CircuitKey, &str)> {
+        self.order.iter().map(|&ck| (ck, self.physical[ck].name.as_str()))
+    }
+
+    /// Renames a circuit.
+    ///
+    /// This fails if the name is empty or used by another circuit.
+    pub fn rename_circuit(&mut self, key: CircuitKey, name: &str) -> Result<(), ReprEditErr> {
+        if !self.physical.contains_key(key) {
+            return Err(ReprEditErr::CircuitDoesNotExist);
+        }
+        if name.is_empty() {
+            return Err(ReprEditErr::CircuitNameEmpty);
+        }
+        if self.circuits().any(|(k, n)| k != key && n == name) {
+            return Err(ReprEditErr::CircuitNameTaken(name.to_string()));
+        }
+
+        self.physical[key].name = name.to_string();
+        Ok(())
+    }
+
+    /// Moves a circuit to an index in the order of circuits, shifting the ones in between.
+    ///
+    /// Indexes past the end move the circuit to the end.
+    pub fn move_circuit(&mut self, key: CircuitKey, index: usize) -> Result<(), ReprEditErr> {
+        let current = self.order.iter()
+            .position(|&k| k == key)
+            .ok_or(ReprEditErr::CircuitDoesNotExist)?;
+
+        self.order.remove(current);
+        self.order.insert(index.min(self.order.len()), key);
+        Ok(())
+    }
+
+    /// Removes a circuit.
+    ///
+    /// This fails if the circuit is used as a subcircuit in any other circuit.
+    pub fn remove_circuit(&mut self, key: CircuitKey) -> Result<(), ReprEditErr> {
+        if !self.physical.contains_key(key) {
+            return Err(ReprEditErr::CircuitDoesNotExist);
+        }
+
+        if let Some((user, _)) = self.engine.graphs.iter().find(|&(_, g)| g.uses_subcircuit(key)) {
+            let area_name = self.physical[user].name.clone();
+            return Err(ReprEditErr::CircuitInUse(area_name));
+        }
+
+        self.engine.remove_circuit(key);
+        self.physical.remove(key);
+        self.order.retain(|&k| k != key);
+        Ok(())
     }
 
     /// Creates a mutable view for a given subcircuit,
@@ -214,29 +293,27 @@ impl ValueFinalizer for CircuitFinalizer<'_> {
         self.engine.join(into, keys);
     }
 
-    fn split(&mut self, key: ValueKey, split_off: &[(ComponentKey, usize)]) -> ValueKey {
-        let split_off = split_off.iter()
-            .filter_map(|&(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
-        self.engine.split(key, split_off)
-    }
-    
-    fn connect_port(&mut self, gate: ComponentKey, index: usize, key: ValueKey) {
-        if let Some(props) = self.components.get(gate)
-            && let Some(gate) = props.gate
-        {
-            self.engine.connect_one(key, FunctionPort { gate, index });
-        }
+    fn connect(&mut self, key: ValueKey, ports: &[wire::MeshKey]) {
+        let ports = ports.iter()
+            .filter_map(|&mk| mk.try_into().ok())
+            .filter_map(|(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
+        self.engine.connect(key, ports);
     }
 }
 impl MiddleCircuit<'_> {
+    /// Computes the bounds a component would have in this circuit, relative to its origin.
+    ///
+    /// This can be used to preview a component before it is added.
+    pub fn component_bounds(&self, inner: PhysicalComponentEnum, label: &str) -> RelativeComponentBounds {
+        inner.init_bounds(PhysicalInitContext { circuit: self, label })
+    }
+
     fn construct_component(&self, args: AddComponentArgs<'_>) -> Result<ComponentProps, ReprEditErr> {
-        let AddComponentArgs { inner, label, origin, .. } = args;
-        let ctx = PhysicalInitContext { circuit: self, label };
-        let ComponentBounds { bounds, ports } = inner.init_bounds(ctx)
+        let AddComponentArgs { inner, label, label_location, origin } = args;
+        let ComponentBounds { bounds, ports } = self.component_bounds(inner, label)
             .into_absolute(origin)
             .ok_or(ReprEditErr::ComponentOutOfBounds)?;
-        
-        let AddComponentArgs { inner, label, label_location, origin } = args;
+
         let props = ComponentProps {
             label: label.to_string(),
             label_location,
@@ -264,14 +341,18 @@ impl MiddleCircuit<'_> {
             // Add tunnel to wire set:
                 let &[coord] = props.ports.as_slice() else { unreachable!("Tunnel should have 1 port") };
                 let sym = tunnel_interner.add_ref(&props.label);
-                wires.add_tunnel(coord, key, sym, &mut finalizer)
-                    .expect("Expected tunnel addition to be successful");
+                assert!(
+                    wires.add_tunnel(coord, key, sym, &mut finalizer),
+                    "Expected tunnel addition to be successful"
+                );
             }
         } else {
             // Add port to wire set:
             for (index, &c) in props.ports.iter().enumerate() {
-                wires.add_port(c, key, index, &mut finalizer)
-                    .expect("Expected port addition to be successful");
+                assert!(
+                    wires.add_port(c, key, index, &mut finalizer),
+                    "Expected port addition to be successful"
+                );
             }
         }
     }
@@ -350,7 +431,7 @@ impl MiddleCircuit<'_> {
             components
         };
 
-        wires.add_wire(w, &mut finalizer).is_some()
+        wires.add_wire(w, &mut finalizer)
     }
 
     /// Removes a wire to the circuit and updates the circuit
@@ -365,6 +446,22 @@ impl MiddleCircuit<'_> {
         };
 
         wires.remove_wire(w, &mut finalizer)
+    }
+
+    /// Removes all the specified components and wires,
+    /// canceling if any of the components do not exist.
+    pub fn batch_remove(&mut self, components: &[ComponentKey], wires: &[Wire]) -> Result<(), ReprEditErr> {
+        if !components.iter().all(|&k| self.has_component(k)) {
+            return Err(ReprEditErr::ComponentDoesNotExist);
+        }
+
+        for &k in components {
+            self.remove_component(k)?;
+        }
+        for &w in wires {
+            self.remove_wire(w);
+        }
+        Ok(())
     }
 
     /// Updates all the component and wires at once.
@@ -411,28 +508,28 @@ impl MiddleCircuit<'_> {
         &mut self,
         batch_components: impl IntoIterator<Item = (ComponentKey, AddComponentArgs<'a>)>,
         batch_wires: impl IntoIterator<Item = (Wire, Wire)>,
-    ) -> bool {
-        // Check component bounds are ok:
-        let m_new_components: Result<Vec<_>, ReprEditErr> = batch_components.into_iter()
-            .map(|(k, args)| Ok((k, self.construct_component(args)?)))
-            .collect();
-        let Ok(new_components) = m_new_components else {
-            return false;
-        };
+    ) -> Result<(), ReprEditErr> {
+        // Check components exist and their new bounds are ok:
+        let new_components = batch_components.into_iter()
+            .map(|(k, args)| {
+                self.get_component(k)?;
+                Ok((k, self.construct_component(args)?))
+            })
+            .collect::<Result<Vec<_>, ReprEditErr>>()?;
 
         self.batch_overwrite(new_components, batch_wires);
-        true
+        Ok(())
     }
 
     /// Moves all items by the specified delta, if it wouldn't cause an out of bounds issue.
-    pub fn batch_move(&mut self, components: &[ComponentKey], wires: &[Wire], delta: CoordDelta) -> bool {
+    pub fn batch_move(&mut self, components: &[ComponentKey], wires: &[Wire], delta: CoordDelta) -> Result<(), ReprEditErr> {
         // No movement:
         if delta == (0, 0) {
-            return true;
+            return Ok(());
         }
 
         // Check wire bounds are ok:
-        let m_new_wires = wires.iter()
+        let new_wires = wires.iter()
             .map(|&w| {
                 let [p, q] = w.endpoints();
                 let np = coord_add(p, delta)?;
@@ -440,30 +537,26 @@ impl MiddleCircuit<'_> {
 
                 Some((w, Wire::from_endpoints(np, nq)?))
             })
-            .collect::<Option<Vec<_>>>();
-        let Some(new_wires) = m_new_wires else {
-            return false;
-        };
+            .collect::<Option<Vec<_>>>()
+            .ok_or(ReprEditErr::WireOutOfBounds)?;
 
-        let m_new_components = components.iter()
+        let new_components = components.iter()
             .map(|&k| {
-                let component = circ!(self.physical).components.get(k)?;
-                let new_origin = coord_add(component.origin, delta)?;
+                let component = self.get_component(k)?;
+                let new_origin = coord_add(component.origin, delta)
+                    .ok_or(ReprEditErr::ComponentOutOfBounds)?;
                 
                 let component = self.construct_component(AddComponentArgs {
                     origin: new_origin,
                     ..component.as_args()
-                }).ok()?;
+                })?;
 
-                Some((k, component))
+                Ok((k, component))
             })
-            .collect::<Option<Vec<_>>>();
-        let Some(new_components) = m_new_components else {
-            return false;
-        };
+            .collect::<Result<Vec<_>, ReprEditErr>>()?;
 
         self.batch_overwrite(new_components, new_wires);
-        true
+        Ok(())
     }
     
     /// Updates the engine.
@@ -471,11 +564,26 @@ impl MiddleCircuit<'_> {
         circ!(self.engine).propagate();
     }
 
+    /// Gets the wire set of this circuit.
     pub fn get_wire_set(&self) -> &WireSet {
         &circ!(self.physical).wires
     }
+    /// Gets the engine circuit graph of this circuit.
+    pub fn get_circuit_graph(&self) -> &CircuitGraph {
+        &circ!(self.graph)
+    }
+    /// Gets the engine circuit state of this circuit.
     pub fn get_circuit_state(&self) -> &CircuitState {
         &circ!(self.state)
+    }
+
+    /// Gets the value a port is outputting to the wire it's connected to.
+    ///
+    /// This is None if the port isn't an output or if it's floating.
+    pub fn get_driven_value(&self, port: FunctionPort) -> Option<BitArray> {
+        let value = self.get_circuit_state().get_port_value(port);
+        let is_output = circ!(self.graph)[port.gate].port_props[port.index].ty.accepts_output();
+        (is_output && !value.all(BitState::Imped)).then_some(value)
     }
     
     /// Get the component properties for a given component key, returning an error if the component does not exist.
@@ -488,6 +596,7 @@ impl MiddleCircuit<'_> {
         circ!(self.physical).components.contains_key(key)
     }
 
+    /// Gets all of the functional components of the circuit and their properties.
     pub fn get_components(&self) -> impl Iterator<Item=(ComponentKey, &ComponentProps)> {
         circ!(self.physical).components.iter()
     }
@@ -496,7 +605,7 @@ impl MiddleCircuit<'_> {
 #[cfg(test)]
 mod tests {
     use crate::bitarr;
-    use crate::middle_end::func::Constant;
+    use crate::middle_end::func::{Constant, Handedness, TriState};
     use crate::middle_end::func::Pin;
     use crate::middle_end::func::Tunnel;
 
@@ -592,7 +701,7 @@ mod tests {
 
 
         // Test move:
-        circuit.batch_move(&[component], &[], (3, 0));
+        circuit.batch_move(&[component], &[], (3, 0)).unwrap();
 
         {
             let wire_set = circuit.get_wire_set();
@@ -650,7 +759,7 @@ mod tests {
 
 
         // Test move:
-        circuit.batch_move(&[component], &[wst], (3, 0));
+        circuit.batch_move(&[component], &[wst], (3, 0)).unwrap();
 
         {
             let wire_set = circuit.get_wire_set();
@@ -670,6 +779,32 @@ mod tests {
             assert_eq!(circuit.get_circuit_state().get_node_value(kt0), bitarr![]);
             assert_eq!(circuit.get_circuit_state().get_node_value(ksu0), bitarr![1]);
         }
+    }
+
+    #[test]
+    fn middle_repr_driven_value() {
+        let mut repr = MiddleRepr::new();
+        let circuit_key = repr.add_circuit("Debug");
+        let mut circuit = repr.circuit(circuit_key);
+
+        let inner = TriState::new(1, Orientation::East, Handedness::DownRight);
+        let buffer = circuit.add_component(AddComponentArgs::unlabeled(inner, (10, 10))).unwrap();
+        let ports = circuit.get_component(buffer).unwrap().ports.clone();
+        let constant = |value, index: usize| {
+            AddComponentArgs::unlabeled(Constant::new(value, Orientation::East), ports[index])
+        };
+        let selector = circuit.add_component(constant(bitarr![1], 0)).unwrap();
+        circuit.add_component(constant(bitarr![1], 1)).unwrap();
+
+        let driven_values = |circuit: &mut MiddleCircuit<'_>| {
+            circuit.propagate();
+            let gate = circuit.get_component(buffer).unwrap().gate.unwrap();
+            [0, 1, 2].map(|index| circuit.get_driven_value(FunctionPort { gate, index }))
+        };
+        assert_eq!(driven_values(&mut circuit), [None, None, Some(bitarr![1])]);
+
+        circuit.batch_construct_and_overwrite([(selector, constant(bitarr![0], 0))], []).unwrap();
+        assert_eq!(driven_values(&mut circuit), [None; 3], "floating output should not drive a value");
     }
 
     fn tunnel(label: &str, origin: Coord) -> AddComponentArgs<'_> {
@@ -697,18 +832,110 @@ mod tests {
         let second = circuit.add_component(tunnel("A", p)).unwrap();
         assert!(circuit.add_wire(Wire::from_endpoints(p, r).unwrap()));
 
-        let kc = circuit.get_wire_set().find_key((constant, 0)).unwrap();
-        assert_eq!(circuit.get_wire_set().find_key(r), Some(kc));
-
+        let c = (constant, 0).into();
+        assert!(circuit.get_wire_set().is_connected(r.into(), c));
+        
         circuit.remove_component(first).unwrap();
-        assert_eq!(circuit.get_wire_set().find_key(r), Some(kc), "wire should stay connected when one of two identical tunnels removed");
+        assert!(circuit.get_wire_set().is_connected(r.into(), c), "wire should stay connected when one of two identical tunnels removed");
         circuit.propagate();
-        assert_eq!(circuit.get_circuit_state().get_node_value(kc), bitarr![1], "wire should stay connected when one of two identical tunnels removed");
+        let kr = circuit.get_wire_set().find_key(r).unwrap();
+        assert_eq!(circuit.get_circuit_state().get_node_value(kr), bitarr![1], "wire should stay connected when one of two identical tunnels removed");
 
         circuit.remove_component(second).unwrap();
-        let kr = circuit.get_wire_set().find_key(r).unwrap();
-        assert_ne!(kr, kc, "wire should disconnect when both identical tunnels removed");
+        assert!(!circuit.get_wire_set().is_connected(r.into(), c), "wire should disconnect when both identical tunnels removed");
         circuit.propagate();
+        let kr = circuit.get_wire_set().find_key(r).unwrap();
         assert_eq!(circuit.get_circuit_state().get_node_value(kr), bitarr![], "wire should disconnect when both identical tunnels removed");
+    }
+
+    fn circuit_names(repr: &MiddleRepr) -> Vec<&str> {
+        repr.circuits().map(|(_, name)| name).collect()
+    }
+
+    #[test]
+    fn middle_repr_circuits_keep_creation_order() {
+        let mut repr = MiddleRepr::new();
+        let a = repr.add_circuit("A");
+        repr.add_circuit("B");
+
+        repr.remove_circuit(a).unwrap();
+        assert!(repr.try_circuit(a).is_none());
+        assert!(matches!(repr.remove_circuit(a), Err(ReprEditErr::CircuitDoesNotExist)));
+
+        // Reuses A's slot, but should still be last:
+        repr.add_circuit("C");
+        assert_eq!(circuit_names(&repr), ["B", "C"]);
+    }
+
+    #[test]
+    fn middle_repr_move_circuit() {
+        let mut repr = MiddleRepr::new();
+        let a = repr.add_circuit("A");
+        let b = repr.add_circuit("B");
+        let c = repr.add_circuit("C");
+
+        repr.move_circuit(a, 1).unwrap();
+        assert_eq!(circuit_names(&repr), ["B", "A", "C"]);
+        repr.move_circuit(c, 0).unwrap();
+        assert_eq!(circuit_names(&repr), ["C", "B", "A"]);
+        repr.move_circuit(b, 1).unwrap();
+        assert_eq!(circuit_names(&repr), ["C", "B", "A"]);
+        repr.move_circuit(c, 100).unwrap();
+        assert_eq!(circuit_names(&repr), ["B", "A", "C"]);
+
+        repr.remove_circuit(a).unwrap();
+        assert!(matches!(repr.move_circuit(a, 0), Err(ReprEditErr::CircuitDoesNotExist)));
+        assert_eq!(circuit_names(&repr), ["B", "C"]);
+    }
+
+    #[test]
+    fn middle_repr_rename_circuit() {
+        let mut repr = MiddleRepr::new();
+        let a = repr.add_circuit("A");
+        repr.add_circuit("B");
+
+        assert!(matches!(repr.rename_circuit(a, ""), Err(ReprEditErr::CircuitNameEmpty)));
+        assert!(matches!(repr.rename_circuit(a, "B"), Err(ReprEditErr::CircuitNameTaken(_))));
+        repr.rename_circuit(a, "A").unwrap();
+        repr.rename_circuit(a, "C").unwrap();
+        assert_eq!(circuit_names(&repr), ["C", "B"]);
+    }
+
+    #[test]
+    fn middle_repr_batch_edits_cancel_on_error() {
+        let mut repr = MiddleRepr::new();
+        let circuit_key = repr.add_circuit("Debug");
+        let mut circuit = repr.circuit(circuit_key);
+
+        let [p, q] = [(10, 10), (20, 10)];
+        let args = AddComponentArgs::unlabeled(Constant::new(bitarr![1], Orientation::East), p);
+        let kept = circuit.add_component(args).unwrap();
+        let removed = circuit.add_component(args).unwrap();
+        let wire = Wire::from_endpoints(p, q).unwrap();
+        assert!(circuit.add_wire(wire));
+        circuit.remove_component(removed).unwrap();
+
+        assert!(matches!(
+            circuit.batch_remove(&[kept, removed], &[wire]),
+            Err(ReprEditErr::ComponentDoesNotExist)
+        ));
+        assert!(matches!(
+            circuit.batch_construct_and_overwrite([(removed, args)], []),
+            Err(ReprEditErr::ComponentDoesNotExist)
+        ));
+        assert!(matches!(
+            circuit.batch_move(&[kept], &[], (-10, 0)),
+            Err(ReprEditErr::ComponentOutOfBounds)
+        ));
+        assert!(matches!(
+            circuit.batch_move(&[], &[wire], (-11, 0)),
+            Err(ReprEditErr::WireOutOfBounds)
+        ));
+        assert_eq!(circuit.get_component(kept).unwrap().origin, p);
+        assert!(circuit.get_wire_set().find_key(q).is_some());
+
+        circuit.batch_remove(&[kept], &[wire]).unwrap();
+        assert_eq!(circuit.get_components().count(), 0);
+        assert!(circuit.get_wire_set().find_key(q).is_none());
     }
 }

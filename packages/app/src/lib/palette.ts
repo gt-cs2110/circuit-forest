@@ -1,0 +1,60 @@
+import type { ComponentProps, Gate } from "circuitsim-wasm";
+
+export const gateKinds = [
+    "And",
+    "Or",
+    "Xor",
+    "Nand",
+    "Nor",
+    "Xnor",
+] as const satisfies Gate["kind"][];
+
+const orientation = "East";
+const handedness = "DownRight";
+const bitsize = 1;
+
+export const palette: { category: string; items: ComponentProps[] }[] = [
+    {
+        category: "Wiring",
+        items: [
+            { type: "Constant", value: "0", orientation },
+            { type: "Probe", orientation },
+            { type: "Tunnel", orientation },
+            { type: "Power" },
+            { type: "Ground" },
+        ],
+    },
+    {
+        category: "Gates",
+        items: [
+            ...gateKinds.map(
+                (kind) => ({ type: "Gate", kind, bitsize, n_inputs: 2, orientation }) as const,
+            ),
+            { type: "Not", bitsize, orientation },
+            { type: "TriState", bitsize, orientation, handedness },
+        ],
+    },
+    {
+        category: "Plexers",
+        items: [
+            { type: "Mux", bitsize, selsize: 1, orientation, handedness },
+            { type: "Demux", bitsize, selsize: 1, orientation, handedness },
+            { type: "Decoder", selsize: 1, orientation, handedness },
+        ],
+    },
+    {
+        category: "Misc",
+        items: [{ type: "Text", alignment: "Center" }],
+    },
+];
+
+export function getBitsize(props: ComponentProps) {
+    if (props.type === "Constant") return props.value.length;
+    return "bitsize" in props ? props.bitsize : undefined;
+}
+export function withBitsize(props: ComponentProps, bitsize: number): ComponentProps {
+    if (props.type === "Constant") {
+        return { ...props, value: props.value.padStart(bitsize, "0").slice(-bitsize) };
+    }
+    return "bitsize" in props ? { ...props, bitsize } : props;
+}

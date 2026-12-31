@@ -237,7 +237,9 @@ impl CircuitState {
                     result
                 },
                 None => {
-                    self[node].add_issue(ValueIssue::MismatchedBitsizes);
+                    if !graph[node].links.is_empty() {
+                        self[node].add_issue(ValueIssue::MismatchedBitsizes);
+                    }
                     BitArray::new()
                 }
             }

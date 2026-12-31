@@ -6,8 +6,11 @@ const PLEXER_WIDTH: u32 = 3;
 /// A multiplexer (mux) component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Mux {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     selsize: SelSize,
     orientation: Orientation,
     handedness: Handedness
@@ -53,8 +56,11 @@ impl PhysicalComponent for Mux {
 /// A demultiplexer (demux) component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Demux {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     selsize: SelSize,
     orientation: Orientation,
     handedness: Handedness
@@ -97,7 +103,9 @@ impl PhysicalComponent for Demux {
 /// A decoder component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Decoder {
+    #[cfg_attr(feature="ts", tsify(type="number"))]
     selsize: SelSize,
     orientation: Orientation,
     handedness: Handedness

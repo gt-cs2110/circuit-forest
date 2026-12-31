@@ -3,9 +3,9 @@
 
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 
-use crate::bitarray::BitArray;
+use crate::bitarray::{BitArray, MismatchedBitsizes};
 use crate::engine::graph::{CircuitGraph, FunctionKey, FunctionNode, FunctionPort, ValueKey};
-use crate::engine::state::CircuitState;
+use crate::engine::state::{CircuitState, FunctionState, TransientState};
 use crate::engine::func::{self, ComponentFn};
 
 new_key_type! {
@@ -37,6 +37,14 @@ impl CircuitForest {
         let key = self.graphs.insert(Default::default());
         self.states.insert(key, Default::default());
         key
+    }
+
+    /// Removes a circuit from the forest, returning whether it existed.
+    ///
+    /// The circuit should not be used as a subcircuit in any other circuit.
+    pub fn remove_circuit(&mut self, key: CircuitKey) -> bool {
+        self.states.remove(key);
+        self.graphs.remove(key).is_some()
     }
 
     /// Adds a new circuit to the forest and returns a mutable reference to it.
@@ -168,10 +176,19 @@ impl Circuit<'_> {
         }
     }
 
+    /// Connects a set of ports to the specified value key.
+    pub fn connect(&mut self, nk: ValueKey, ports: impl IntoIterator<Item=FunctionPort>) {
+        for port in ports {
+            if let Some(dk) = circ!(self.graphs).connect(nk, port) {
+                circ!(self.states).transient.mark_update(dk, true);
+            }
+        }
+        circ!(self.states).transient.mark_update(nk, true);
+    }
+
     /// Connect a wire to a port in the Circuit's graph.
     pub fn connect_one(&mut self, wire: ValueKey, port: FunctionPort) {
-        circ!(self.graphs).connect(wire, port);
-        circ!(self.states).transient.mark_update(wire, true);
+        self.connect(wire, [port]);
     }
 
     /// Clear the function node of connections and connect all of the passed ports to it.
@@ -179,10 +196,7 @@ impl Circuit<'_> {
         circ!(self.graphs).clear_edges(gate);
         ports.iter().copied()
             .enumerate()
-            .for_each(|(index, wire)| {
-                circ!(self.graphs).connect(wire, FunctionPort { gate, index });
-                circ!(self.states).transient.mark_update(wire, true);
-            });
+            .for_each(|(index, wire)| self.connect_one(wire, FunctionPort { gate, index }));
     }
 
     /// Propagates an update through the circuit
@@ -225,7 +239,7 @@ impl Circuit<'_> {
     /// If [`Circuit::propagate`] is called after this, the update propagates to the rest of the graph.
     /// 
     /// [`ValueNode`]: super::graph::ValueNode
-    pub fn replace_value(&mut self, key: ValueKey, val: BitArray) -> Result<(), crate::bitarray::MismatchedBitsizes> {
+    pub fn replace_value(&mut self, key: ValueKey, val: BitArray) -> Result<(), MismatchedBitsizes> {
         circ!(self.states)[key].replace_value(val)?;
 
         circ!(self.states).transient.mark_update(key, false);
@@ -234,13 +248,9 @@ impl Circuit<'_> {
     /// Updates the port of a [`FunctionNode`] with the specified value, raising `Err` if bitsizes do not match.
     /// 
     /// If [`Circuit::propagate`] is called after this, the update propagates to the rest of the graph.
-    pub fn replace_port(&mut self, port: FunctionPort, val: BitArray) -> Result<(), crate::bitarray::MismatchedBitsizes> {
-        circ!(self.states)[port.gate].replace_port(port.index, val)?;
-
-        if let Some(wire) = circ!(self.graphs)[port.gate].links[port.index] {
-            circ!(self.states).transient.mark_update(wire, true);
-        }
-        Ok(())
+    pub fn replace_port(&mut self, port: FunctionPort, val: BitArray) -> Result<(), MismatchedBitsizes> {
+        let state = &mut circ!(self.states);
+        circuit_replace_port(&circ!(self.graphs), &mut state.functions[port.gate], &mut state.transient, port, val)
     }
 
     /// Joins a set of value nodes into one.
@@ -253,18 +263,6 @@ impl Circuit<'_> {
 
         circ!(self.states).transient.mark_update(main, true);
     }
-    /// Splits a value node into two.
-    /// This separates all the `off_ports` into a new value node
-    /// and returns a key to the newly created node.
-    pub fn split(&mut self, key: ValueKey, off_ports: impl IntoIterator<Item=FunctionPort>) -> ValueKey {
-        let new_value = circ!(self.graphs).split_off(key, off_ports);
-
-        circ!(self.states).init_value(new_value);
-        circ!(self.states).transient.mark_update(key, true);
-        circ!(self.states).transient.mark_update(new_value, true);
-
-        new_value
-    }
 
     /// This is just used to implement [`ValueFinalizer`].
     pub(crate) fn update_key(&mut self, key: ValueKey) {
@@ -273,7 +271,7 @@ impl Circuit<'_> {
 
     /// Sets the input state for the input.
     #[allow(dead_code)]
-    pub(crate) fn set_input(&mut self, key: FunctionKey, value: BitArray) -> Result<(), crate::bitarray::MismatchedBitsizes> {
+    pub(crate) fn set_input(&mut self, key: FunctionKey, value: BitArray) -> Result<(), MismatchedBitsizes> {
         assert!(matches!(circ!(self.graphs).functions[key].func, ComponentFn::Input(_)), "Expected input function");
         self.replace_port(FunctionPort { gate: key, index: 0 }, value)?;
 
@@ -288,6 +286,20 @@ impl Circuit<'_> {
     }
 }
 
+pub(crate) fn circuit_replace_port(
+    graph: &CircuitGraph,
+    func_state: &mut FunctionState,
+    transient: &mut TransientState,
+    port: FunctionPort,
+    val: BitArray
+) -> Result<(), MismatchedBitsizes> {
+    func_state.replace_port(port.index, val)?;
+
+    if let Some(wire) = graph[port.gate].links[port.index] {
+        transient.mark_update(wire, true);
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,7 +366,8 @@ mod tests {
         circuit.connect_one(value1, FunctionPort { gate: func2, index: 0 });
 
         // Split off func2 from value1
-        let value2 = circuit.split(value1, [FunctionPort { gate: func2, index: 0 }]);
+        let value2 = circuit.add_value_node();
+        circuit.connect_one(value2, FunctionPort { gate: func2, index: 0 });
 
         // Verify graphs and state
         assert_eq!(circuit.forest.graphs[circuit.key].values[value1].links.len(), 1);

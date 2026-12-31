@@ -1,0 +1,10 @@
+{
+    "printWidth": 100,
+    "tabWidth": 4,
+    "sortPackageJson": false,
+    "svelte": true,
+    "sortTailwindcss": {
+        "stylesheet": "./src/app.css"
+    },
+    "ignorePatterns": ["dist", "node_modules", "src-tauri"]
+}
