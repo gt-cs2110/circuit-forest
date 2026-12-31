@@ -1,4 +1,3 @@
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Debug;
 use std::hash::Hash;
@@ -313,16 +312,30 @@ impl<R> std::fmt::Debug for ImplicitTreap<R> {
     }
 }
 
+/// Trait which describes how to handle aggregate values for some [`EulerTourTree`].
+///
+/// An aggregate value represents the assigned value for a given component.
 pub trait AggHandle {
+    /// The node type of the [`EulerTourTree`].
+    ///
+    /// This is only used to inform [`AggHandle::split`].
     type Node;
+    /// The aggregate type of the [`EulerTourTree`].
     type Agg;
+
+    /// Create an aggregate value.
     fn create(&mut self) -> Self::Agg;
+    /// Merge two aggregate values into one.
     fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg;
+    /// Split an aggregate value into two,
+    /// using the information that the nodes of `split_off`
+    /// will be split out of the component that the aggregate belongs to.
     fn split(
         &mut self,
         a: Self::Agg,
         split_off: impl IntoIterator<Item = Self::Node>,
     ) -> (Self::Agg, Self::Agg);
+    /// Deletes the aggregate value.
     fn delete(&mut self, a: Self::Agg);
 }
 impl<A: AggHandle> AggHandle for &mut A {
@@ -349,6 +362,10 @@ impl<A: AggHandle> AggHandle for &mut A {
         (**self).delete(a);
     }
 }
+/// Struct which panics if any aggregate handle method is used.
+///
+/// This is helpful to ensure that some method does not trigger
+/// any aggregate operation.
 pub(crate) struct InertHandle<N, A>(std::marker::PhantomData<(N, A)>);
 impl<N, A> InertHandle<N, A> {
     pub fn new() -> Self {
@@ -376,6 +393,8 @@ impl<N, A> AggHandle for InertHandle<N, A> {
         panic!("no aggregates should be deleted")
     }
 }
+
+/// A rudimentary two-way map.
 struct BiMap<L: Hash + Eq + Copy, R: Key> {
     left: HashMap<L, R>,
     right: SparseSecondaryMap<R, L>,
@@ -402,9 +421,6 @@ impl<L: Hash + Eq + Copy, R: Key> BiMap<L, R> {
 
     fn get_left(&self, k: L) -> Option<R> {
         self.left.get(&k).copied()
-    }
-    fn entry_left(&mut self, k: L) -> Entry<'_, L, R> {
-        self.left.entry(k)
     }
     fn contains_left(&self, k: L) -> bool {
         self.left.contains_key(&k)
@@ -433,20 +449,74 @@ impl<L: Hash + Eq + Copy + std::fmt::Debug, R: Key + std::fmt::Debug> std::fmt::
     }
 }
 
+/// A graph representation where each tree represents an Euler tour of some tree
+/// in a different graph.
+///
+/// ## Motivation
+///
+/// The use behind the ETT is to enable dynamic connectivity for forests
+/// (which means to detect whether two nodes are connected after new
+/// edges are inserted and deleted without having to rerun BFS).
+///
+/// Suppose we have the following example:
+/// ```text
+///     3    
+///     |    
+/// 1 - 2 - 4
+/// Tour A: (1,2) - (2,4) - (4,2) - (2,3) - (3,2) - (2,1)
+///
+///     7    
+///     |    
+/// 5 - 6 - 8
+/// Tour B: (5,6) - (6,8) - (8,6) - (6,7) - (7,6) - (6,5)
+/// ```
+///
+/// We can implement insertion and deletion using splits, merges, rotations, and insertions:
+/// ```text
+/// insert(2, 8):
+///   A (rotated): (2,4) - (4,2) - (2,3) - (3,2) - (2,1) - (1,2)
+///   B (rotated): (8,6) - (6,7) - (7,6) - (6,5) - (5,6) - (6,8)
+///   A-merge-B: [(2,4) - (4,2) - (2,3) - (3,2) - (2,1) - (1,2)] - [(2,8)] - [(8,6) - (6,7) - (7,6) - (6,5) - (5,6) - (6,8)] - [(8,2)]
+///
+///                  
+///             3    
+///             |    
+///     7   1 - 2 - 4
+///     |     /      
+/// 5 - 6 - 8        
+/// ```
+/// (Note that in the actual implementation,
+/// there are also (N,N) self-loops for indexing purposes).
+///
+/// Checking connectivity takes O(log n) [it does something similar to union-find here].
+/// Using a balanced BST, all of the necessary operations can be done in O(log n).
 #[derive(Debug)]
 struct EulerTourTree<N: Hash + Eq + Copy, A> {
+    /// Treap which holds the sequences of Euler tours.
     treap: ImplicitTreap,
+    /// Mapping from each edge (or node n, if of the form (n, n)) to treap key.
     link: BiMap<[N; 2], ITKey>,
+    /// Data held for each component, tracked using the component's root.
     agg: SparseSecondaryMap<ITKey /* root */, A>,
 }
 impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
+    /// Gets the treap key for the node `n` or creates one if one does not exist.
     fn upsert_node_raw(&mut self, n: N) -> ITKey {
-        match self.link.entry_left([n, n]) {
-            Entry::Occupied(e) => *e.get(),
-            Entry::Vacant(e) => *e.insert(self.treap.make_tree()),
+        match self.link.get_left([n, n]) {
+            Some(k) => k,
+            None => {
+                let k = self.treap.make_tree();
+                self.link.insert([n, n], k);
+                k
+            }
         }
     }
-
+    /// Implements the treap logic
+    ///
+    /// Inserts an edge (p, q) assuming p's key is `pk` and q's key is `qk`
+    /// and without touching aggregates.
+    ///
+    /// You should use [`EulerTourTree::insert_edge`].
     fn insert_edge_raw(&mut self, p: N, pk: ITKey, q: N, qk: ITKey) -> ITKey {
         let pr = self.treap.rotate_first(pk);
         let qr = self.treap.rotate_last(qk);
@@ -455,10 +525,12 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         self.link.insert([q, p], self.treap.push(qr));
         self.treap.merge(pr, qr)
     }
-    fn insert_edge<H>(&mut self, p: N, q: N, mut handle: H) -> Result<(), InsertErr>
+
+    /// Inserts an edge (p, q), returning an [`InsertErr`] on failure.
+    pub fn insert_edge<H>(&mut self, p: N, q: N, mut handle: H) -> Result<(), InsertErr>
     where
         N: Debug,
-        H: AggHandle<Agg = A>,
+        H: AggHandle<Node = N, Agg = A>,
     {
         if p == q {
             return Err(InsertErr::SameNodes);
@@ -493,7 +565,12 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
 
         Ok(())
     }
-    fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> Option<RemoveHandle<'_, N, A, H>>
+    /// Removes an edge (p, q).
+    ///
+    /// This returns `None` if no edge exists to remove.
+    /// Otherwise, this returns a [`RemoveHandle`] that allows you to configure
+    /// the behavior on removal.
+    pub fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> Option<RemoveHandle<'_, N, A, H>>
     where
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
@@ -537,26 +614,30 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         })
     }
 
+    /// Gets the treap root associated with this node.
     fn get_root(&self, p: N) -> Option<ITKey> {
         let pk = self.link.get_left([p, p])?;
         let root = self.treap.find_root(pk);
         Some(root)
     }
-    fn get_agg(&self, p: N) -> Option<&A> {
+    /// Gets the aggregate value for the component this node is located in.
+    pub fn get_agg(&self, p: N) -> Option<&A> {
         self.agg.get(self.get_root(p)?)
     }
-    fn get_agg_mut(&mut self, p: N) -> Option<&mut A> {
+    /// Mutably gets the aggregate value for the component this node is located in.
+    pub fn get_agg_mut(&mut self, p: N) -> Option<&mut A> {
         self.agg.get_mut(self.get_root(p)?)
     }
-
-    fn component_nodes(&self, p: N) -> impl Iterator<Item = N> {
+    /// Gets all of the nodes in the component this node is located in.
+    pub fn component_nodes(&self, p: N) -> impl Iterator<Item = N> {
         let pk = self.link[[p, p]];
         self.treap
             .component_iter(pk)
             .map(|k| self.link.right[k])
             .filter_map(|[l, r]| (l == r).then_some(l))
     }
-    fn component_edges(&self, p: N) -> impl Iterator<Item = [N; 2]>
+    /// Gets all of the edges in the component this node is located in.
+    pub fn component_edges(&self, p: N) -> impl Iterator<Item = [N; 2]>
     where
         N: Ord,
     {
@@ -566,8 +647,8 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
             .map(|k| self.link.right[k])
             .filter(|[l, r]| l < r)
     }
-
-    fn contains_edge(&self, p: N, q: N) -> bool {
+    /// Checks whether an edge exists in the forest.
+    pub fn contains_edge(&self, p: N, q: N) -> bool {
         self.link.contains_left([p, q])
     }
 }
@@ -581,11 +662,20 @@ impl<N: Hash + Eq + Copy, A> Default for EulerTourTree<N, A> {
     }
 }
 
+/// Errors which can occur when invoking [`EulerTourTree::insert_edge`].
+#[derive(Debug, PartialEq, Eq)]
 enum InsertErr {
+    /// Tried to insert edge (p, p), which would cause a self-loop.
     SameNodes,
+    /// Edge is already present in tree.
     EdgeExists,
+    /// The two endpoints are already connected.
     AlreadyConnected,
 }
+
+/// Struct which allows for configuration of the behavior of [`EulerTourTree::remove_edge`].
+///
+/// If this handle is not interacted with, then the component will be split on drop.
 struct RemoveHandle<'h, N, A, Handle>
 where
     N: Hash + Eq + Copy + Debug,
@@ -601,10 +691,23 @@ where
     N: Hash + Eq + Copy + Debug,
     Handle: AggHandle<Node = N, Agg = A>,
 {
-    fn get_agg_mut(&mut self) -> &mut A {
+    /// Checks whether this handle can be used any longer.
+    ///
+    /// If the handle is done, then operations will have no effect.
+    #[allow(unused)]
+    fn is_done(&self) -> bool {
+        self.agg.is_none()
+    }
+    /// Gets the aggregate of the component being removed.
+    ///
+    /// If the handle is done, then this will panic.
+    pub fn get_agg_mut(&mut self) -> &mut A {
         self.agg.as_mut().expect("Aggregate to not yet be consumed")
     }
 
+    /// Like [`RemoveHandle::split`], but only mutably borrows.
+    ///
+    /// [`RemoveHandle::split`] should be used over this whenever possible.
     fn ref_split(&mut self) -> bool {
         let Some(agg) = self.agg.take() else {
             return false;
@@ -640,10 +743,21 @@ where
 
         true
     }
+
+    /// Completes the removal by splitting the component which originally contained the edge
+    /// into two components.
+    ///
+    /// This will also split the aggregates into two.
     pub fn split(mut self) -> bool {
         self.ref_split()
     }
 
+    /// Replaces the removed edge with another edge which connects the two components
+    /// joined by the removed edge.
+    ///
+    /// If the new edge would reconnect the two separated components, this returns `true`
+    /// and marks the handle as done. Otherwise, this returns `false` and can be invoked
+    /// again with a different edge.
     pub fn replace(&mut self, p: N, q: N) -> bool {
         if self.agg.is_none() {
             return false;
@@ -803,11 +917,12 @@ impl<N: Hash + Eq + Copy, A> Default for DynGraph<N, A> {
 #[cfg(test)]
 mod test {
     use std::collections::HashSet;
+    use std::fmt::Debug;
 
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
 
-    use crate::graph::{ITKey, ImplicitTreap};
+    use crate::graph::{AggHandle, EulerTourTree, ITKey, ImplicitTreap, InertHandle, InsertErr};
 
     /// Creates a new implicit treap with a fixed random seed.
     fn fixed_treap() -> ImplicitTreap {
@@ -1051,5 +1166,106 @@ mod test {
         assert_seq_all(&treap, [vec![ks[3], ks[4], ks[0], ks[5], ks[1], ks[2]]]);
         treap.rotate(ks[0], 0);
         assert_seq_all(&treap, [vec![ks[3], ks[4], ks[0], ks[5], ks[1], ks[2]]]);
+    }
+
+    struct NoHandle<N>(std::marker::PhantomData<N>);
+    impl<N> AggHandle for NoHandle<N> {
+        type Node = N;
+        type Agg = ();
+
+        fn create(&mut self) -> Self::Agg {}
+
+        fn merge(&mut self, _: Self::Agg, _: Self::Agg) -> Self::Agg {}
+
+        fn split(
+            &mut self,
+            _: Self::Agg,
+            _: impl IntoIterator<Item = Self::Node>,
+        ) -> (Self::Agg, Self::Agg) {
+            ((), ())
+        }
+
+        fn delete(&mut self, _: Self::Agg) {}
+    }
+    impl<N> NoHandle<N> {
+        fn new() -> Self {
+            Self(Default::default())
+        }
+    }
+    fn assert_ett_component<N: std::hash::Hash + Eq + Copy + Debug + Ord>(
+        ett: &EulerTourTree<N, ()>,
+        index: N,
+        nodes: impl IntoIterator<Item = N>,
+        edges: impl IntoIterator<Item = [N; 2]>,
+    ) {
+        assert_eq!(
+            ett.component_nodes(index).collect::<HashSet<_>>(),
+            HashSet::from_iter(nodes)
+        );
+        assert_eq!(
+            ett.component_edges(index).collect::<HashSet<_>>(),
+            HashSet::from_iter(edges)
+        );
+    }
+    #[test]
+    fn test_ett_insert() {
+        let mut ett = EulerTourTree::default();
+
+        assert!(ett.insert_edge(0, 1, NoHandle::new()).is_ok());
+        assert!(ett.insert_edge(2, 3, NoHandle::new()).is_ok());
+        assert!(ett.insert_edge(3, 4, NoHandle::new()).is_ok());
+
+        assert_ett_component(&ett, 0, [0, 1], [[0, 1]]);
+        assert_ett_component(&ett, 2, [2, 3, 4], [[2, 3], [3, 4]]);
+        // Invalid ops
+        assert_eq!(
+            ett.insert_edge(0, 0, InertHandle::new()),
+            Err(InsertErr::SameNodes)
+        );
+        assert_eq!(
+            ett.insert_edge(2, 3, InertHandle::new()),
+            Err(InsertErr::EdgeExists)
+        );
+        assert_eq!(
+            ett.insert_edge(2, 4, InertHandle::new()),
+            Err(InsertErr::AlreadyConnected)
+        );
+
+        // Merge the components, cause why not
+        assert!(ett.insert_edge(0, 4, NoHandle::new()).is_ok());
+        assert_ett_component(&ett, 0, [0, 1, 2, 3, 4], [[0, 1], [2, 3], [3, 4], [0, 4]]);
+    }
+    #[test]
+    fn test_ett_remove() {
+        let mut ett = EulerTourTree::default();
+
+        //     4   3
+        //     |   |
+        // 0 - 1 - 2
+        //     |
+        //     5
+        assert!(ett.insert_edge(0, 1, NoHandle::new()).is_ok());
+        assert!(ett.insert_edge(1, 2, NoHandle::new()).is_ok());
+        assert!(ett.insert_edge(2, 3, NoHandle::new()).is_ok());
+        assert!(ett.insert_edge(1, 4, NoHandle::new()).is_ok());
+        assert!(ett.insert_edge(1, 5, NoHandle::new()).is_ok());
+
+        ett.remove_edge(1, 2, NoHandle::new()).unwrap().split();
+        assert_ett_component(&ett, 0, [0, 1, 4, 5], [[0, 1], [1, 4], [1, 5]]);
+        assert_ett_component(&ett, 2, [2, 3], [[2, 3]]);
+
+        ett.remove_edge(2, 3, NoHandle::new()).unwrap().split();
+        assert_eq!(ett.treap.arena.len(), 10);
+
+        assert!(ett.remove_edge(1, 9, NoHandle::new()).is_none());
+        {
+            let mut rh = ett.remove_edge(0, 1, NoHandle::new()).unwrap();
+            assert!(!rh.replace(1, 4));
+            assert!(!rh.is_done());
+
+            assert!(rh.replace(0, 4));
+            assert!(rh.is_done());
+        }
+        assert_ett_component(&ett, 0, [0, 1, 4, 5], [[0, 4], [1, 4], [1, 5]]);
     }
 }
