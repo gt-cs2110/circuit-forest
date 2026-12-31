@@ -1,7 +1,7 @@
 use crate::bitarray::BitArray;
 use crate::engine::func::{self, BitSize};
 use crate::bitarr;
-use crate::middle_end::func::{Handedness, Orientation, PhysicalComponent, PhysicalInitContext, RelativeComponentBounds};
+use crate::middle_end::func::{Handedness, Orientation, PhysicalComponent, PhysicalInitContext, RelativeComponentBounds, empty_struct_serde};
 
 /// An input.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
@@ -81,8 +81,9 @@ impl PhysicalComponent for Constant {
 
 /// Power (essentially a constant 1).
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
-#[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Power;
+empty_struct_serde!(Power);
+
 impl PhysicalComponent for Power {
     fn init_engine(&self) -> Option<func::ComponentFn> {
         Some(func::Constant::new(bitarr![1]).into())
@@ -99,8 +100,9 @@ impl PhysicalComponent for Power {
 
 /// Ground (essentially a constant 0).
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Hash)]
-#[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Ground;
+empty_struct_serde!(Ground);
+
 impl PhysicalComponent for Ground {
     fn init_engine(&self) -> Option<func::ComponentFn> {
         Some(func::Constant::new(bitarr![0]).into())
