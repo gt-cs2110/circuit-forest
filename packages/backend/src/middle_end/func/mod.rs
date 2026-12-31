@@ -56,6 +56,7 @@ pub struct InvalidNum(());
 #[expect(missing_docs)]
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Clone, Copy, Default)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub enum Orientation {
     North, South, #[default] East, West
 }
@@ -86,6 +87,7 @@ impl TryFrom<u8> for Orientation {
 /// We will refer to this as the "chiral" port.
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Clone, Copy, Default)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub enum Handedness {
     /// Left-handedness.
     /// 

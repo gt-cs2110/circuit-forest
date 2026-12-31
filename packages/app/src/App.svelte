@@ -1,0 +1,45 @@
+<script lang="ts">
+    import { onMount } from "svelte";
+    import Canvas from "./components/canvas/Canvas.svelte";
+    import Sidebar from "./components/layout/Sidebar.svelte";
+    import Palette from "./components/panels/Palette.svelte";
+    import Properties from "./components/panels/Properties.svelte";
+    import StatusBar from "./components/panels/StatusBar.svelte";
+    import Tabs from "./components/panels/Tabs.svelte";
+    import { editor } from "./lib/editor.svelte";
+    import { commitFocused } from "./lib/focus";
+    import { onMenu } from "./lib/menu";
+    import { flyAndScale } from "./lib/transitions";
+
+    function runFileAction(action: "open" | "save") {
+        commitFocused();
+        if (action === "open") editor.open();
+        else editor.save();
+    }
+    onMount(() => onMenu({ open: () => runFileAction("open"), save: () => runFileAction("save") }));
+</script>
+
+<div class="flex h-screen flex-col">
+    <div class="flex min-h-0 flex-1">
+        <Sidebar side="left" label="Components" min={192}><Palette /></Sidebar>
+        <main class="flex min-w-0 flex-1 flex-col">
+            <Tabs />
+            {#key editor.circuit.id}<Canvas />{/key}
+        </main>
+        <Sidebar side="right" label="Properties" min={240}><Properties /></Sidebar>
+    </div>
+
+    <StatusBar />
+</div>
+
+{#if editor.error}
+    {#key editor.error}
+        <div
+            role="alert"
+            class="fixed top-12 left-1/2 -translate-x-1/2 border border-error-border bg-error px-4 py-2 text-sm text-error-foreground"
+            transition:flyAndScale
+        >
+            {editor.error}
+        </div>
+    {/key}
+{/if}

@@ -17,5 +17,7 @@
 
 ```sh
 pnpm install
-pnpm start:frontend
+pnpm start:app
 ```
+
+`pnpm build:wasm` will update WASM for a running Tauri app.

@@ -1,0 +1,31 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "CircuitSim",
+    "version": "../package.json",
+    "identifier": "com.circuitforest.circuitsim",
+    "build": {
+        "beforeDevCommand": "pnpm dev",
+        "beforeBuildCommand": "pnpm build",
+        "devUrl": "http://localhost:1420",
+        "frontendDist": "../dist"
+    },
+    "app": {
+        "windows": [
+            {
+                "title": "CircuitSim",
+                "width": 1280,
+                "height": 800,
+                "minWidth": 960,
+                "minHeight": 540
+            }
+        ],
+        "security": {
+            "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+        }
+    },
+    "bundle": {
+        "active": true,
+        "targets": "all",
+        "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"]
+    }
+}

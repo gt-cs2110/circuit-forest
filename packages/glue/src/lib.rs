@@ -251,7 +251,7 @@ pub fn update_components(
         .collect::<anyhow::Result<_>>()?;
 
     let result = circuit.batch_construct_and_overwrite(items, []);
-    Ok(result)
+    Ok(result.is_ok())
 }
 
 #[napi]
@@ -280,7 +280,7 @@ pub fn move_selection(
 
     let Location { x, y } = delta;
     let result = circuit.batch_move(&components, &wires, (x, y));
-    Ok(result)
+    Ok(result.is_ok())
 }
 
 #[derive(Debug)]
