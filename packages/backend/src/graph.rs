@@ -362,6 +362,43 @@ impl<A: AggHandle> AggHandle for &mut A {
         (**self).delete(a);
     }
 }
+impl<A, B> AggHandle for (A, B)
+where
+    A: AggHandle<Node: Clone>,
+    B: AggHandle<Node = A::Node>,
+{
+    type Node = A::Node;
+    type Agg = (A::Agg, B::Agg);
+
+    fn create(&mut self) -> Self::Agg {
+        (self.0.create(), self.1.create())
+    }
+
+    fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg {
+        let (la, lb) = left;
+        let (ra, rb) = right;
+        (self.0.merge(la, ra), self.1.merge(lb, rb))
+    }
+
+    fn split(
+        &mut self,
+        agg: Self::Agg,
+        split_off: impl IntoIterator<Item = Self::Node>,
+    ) -> (Self::Agg, Self::Agg) {
+        let (a, b) = agg;
+        let split_off = Vec::from_iter(split_off);
+        let (la, ra) = self.0.split(a, split_off.clone());
+        let (lb, rb) = self.1.split(b, split_off);
+
+        ((la, lb), (ra, rb))
+    }
+
+    fn delete(&mut self, agg: Self::Agg) {
+        let (a, b) = agg;
+        self.0.delete(a);
+        self.1.delete(b);
+    }
+}
 /// Struct which panics if any aggregate handle method is used.
 ///
 /// This is helpful to ensure that some method does not trigger
@@ -791,59 +828,73 @@ where
     }
 }
 
-struct DGAggHandle<A>(A);
-impl<A: AggHandle<Node: Hash + Eq>> AggHandle for DGAggHandle<A> {
-    type Node = A::Node;
-    type Agg = (HashSet<[Self::Node; 2]>, A::Agg);
+/// Aggregate handle used by [`DynGraph`].
+///
+/// [`DynGraph`] maintains a `HashSet` for its leftover edges as the first half of its aggregate,
+/// so this handle properly manages that while allowing the second half of the aggregate to be
+/// offloaded.
+struct DGAggHandle<N>(std::marker::PhantomData<N>);
+impl<N: Hash + Eq + Clone> DGAggHandle<N> {
+    fn new() -> Self {
+        Self(Default::default())
+    }
+}
+impl<N: Hash + Eq + Clone> AggHandle for DGAggHandle<N> {
+    type Node = N;
+    type Agg = HashSet<[Self::Node; 2]>;
 
     fn create(&mut self) -> Self::Agg {
-        (HashSet::default(), self.0.create())
+        HashSet::default()
     }
-    fn merge(&mut self, left: Self::Agg, right: Self::Agg) -> Self::Agg {
-        let (mut lm, la) = left;
-        let (rm, ra) = right;
-
-        lm.extend(rm);
-        (lm, self.0.merge(la, ra))
+    fn merge(&mut self, mut left: Self::Agg, right: Self::Agg) -> Self::Agg {
+        left.extend(right);
+        left
     }
 
     fn split(
         &mut self,
-        agg: Self::Agg,
+        mut agg: Self::Agg,
         split_off: impl IntoIterator<Item = Self::Node>,
     ) -> (Self::Agg, Self::Agg) {
         // This should only be invoked assuming no edges exist between l-r.
-        let (mut lm, a) = agg;
 
-        let split_off = HashSet::<_>::from_iter(split_off);
         // Each edge will either be (L, L), (L, R), or (R, R).
         // The (L, R) case is excluded by the above, so we can extract
         // by finding nodes which were split off.
-        let rm = lm.extract_if(|[p, _]| split_off.contains(p)).collect();
-        let (la, ra) = self.0.split(a, split_off);
-
-        ((lm, la), (rm, ra))
+        let split_off = HashSet::<_>::from_iter(split_off);
+        let right = agg.extract_if(|[p, _]| split_off.contains(p)).collect();
+        (agg, right)
     }
 
-    fn delete(&mut self, a: Self::Agg) {
-        self.0.delete(a.1)
-    }
+    fn delete(&mut self, _: Self::Agg) {}
 }
 
 fn edge_key<K: Ord>(p: K, q: K) -> [K; 2] {
     if p <= q { [p, q] } else { [q, p] }
 }
+
+/// A graph representation which allows one to determine whether two nodes are connected
+/// after a number of edge insertions and deletions somewhat efficiently.
+///
+/// Note that this is similar in purpose to [`EulerTourTree`], but works on generic graphs
+/// and not just trees.
+///
+/// Also note that the implementation isn't the moooost efficient.
+/// Deletion is O(n) in the number of non-tree nodes, which can be arbitrarily large,
+/// but hypothetically isn't common.
+/// If efficiency is needed, consider looking at Holm, de Lichtenberg and Thorup (2001).
 #[derive(Debug)]
 pub struct DynGraph<N: Hash + Eq + Copy, A> {
     inner: EulerTourTree<N, (HashSet<[N; 2]>, A)>,
 }
 impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
+    /// Inserts edge (p, q), returning whether the insertion succeeded.
     pub fn insert_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
-        match self.inner.insert_edge(p, q, DGAggHandle(handle)) {
+        match self.inner.insert_edge(p, q, (DGAggHandle::new(), handle)) {
             Ok(()) => true,
             Err(InsertErr::SameNodes | InsertErr::EdgeExists) => false,
             Err(InsertErr::AlreadyConnected) => {
@@ -857,12 +908,13 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
             }
         }
     }
+    /// Removes edge (p, q), returning whether the removal succeeded.
     pub fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
-        let Some(mut rh) = self.inner.remove_edge(p, q, DGAggHandle(handle)) else {
+        let Some(mut rh) = self.inner.remove_edge(p, q, (DGAggHandle::new(), handle)) else {
             return false;
         };
 
@@ -887,13 +939,19 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
         true
     }
 
+    /// Gets the aggregate value associated with this component.
     pub fn get_agg(&self, p: N) -> Option<&A> {
         Some(&self.inner.get_agg(p)?.1)
     }
+    /// Checks whether (p, q) is an edge in the graph.
     pub fn contains_edge(&self, p: N, q: N) -> bool {
-        self.inner.contains_edge(p, q) || self.inner.get_agg(p).unwrap().0.contains(&edge_key(p, q))
+        self.inner.contains_edge(p, q)
+            || self
+                .inner
+                .get_agg(p)
+                .is_some_and(|(e, _)| e.contains(&edge_key(p, q)))
     }
-
+    /// Returns each component, consisting of its set of edges and its aggregate.
     pub fn all_edges(&self) -> impl Iterator<Item = (Vec<[N; 2]>, &A)> {
         self.inner.agg.iter().map(|(k, (extra, agg))| {
             let edges = self
@@ -918,11 +976,14 @@ impl<N: Hash + Eq + Copy, A> Default for DynGraph<N, A> {
 mod test {
     use std::collections::HashSet;
     use std::fmt::Debug;
+    use std::hash::Hash;
 
     use rand::SeedableRng;
     use rand::rngs::SmallRng;
 
-    use crate::graph::{AggHandle, EulerTourTree, ITKey, ImplicitTreap, InertHandle, InsertErr};
+    use crate::graph::{
+        AggHandle, DynGraph, EulerTourTree, ITKey, ImplicitTreap, InertHandle, InsertErr,
+    };
 
     /// Creates a new implicit treap with a fixed random seed.
     fn fixed_treap() -> ImplicitTreap {
@@ -1192,8 +1253,8 @@ mod test {
             Self(Default::default())
         }
     }
-    fn assert_ett_component<N: std::hash::Hash + Eq + Copy + Debug + Ord>(
-        ett: &EulerTourTree<N, ()>,
+    fn assert_ett_component<N: Hash + Eq + Copy + Debug + Ord, A>(
+        ett: &EulerTourTree<N, A>,
         index: N,
         nodes: impl IntoIterator<Item = N>,
         edges: impl IntoIterator<Item = [N; 2]>,
@@ -1267,5 +1328,99 @@ mod test {
             assert!(rh.is_done());
         }
         assert_ett_component(&ett, 0, [0, 1, 4, 5], [[0, 4], [1, 4], [1, 5]]);
+    }
+
+    fn assert_extra_edges<N: Hash + Eq + Copy + Debug, A>(
+        graph: &DynGraph<N, A>,
+        index: N,
+        extra: impl IntoIterator<Item = [N; 2]>,
+    ) {
+        let agg = graph.inner.get_agg(index).expect("aggregate to exist");
+        assert_eq!(agg.0, HashSet::from_iter(extra));
+    }
+    #[test]
+    fn test_dyngraph() {
+        let mut graph = DynGraph::default();
+        //     4 . 3 . 7
+        //     |   |   .
+        // 0 - 1 - 2 - 6
+        //     |
+        //     5
+        assert!(graph.insert_edge(0, 1, NoHandle::new()));
+        assert!(graph.insert_edge(1, 2, NoHandle::new()));
+        assert!(graph.insert_edge(2, 3, NoHandle::new()));
+        assert!(graph.insert_edge(1, 4, NoHandle::new()));
+        assert!(graph.insert_edge(1, 5, NoHandle::new()));
+        assert!(graph.insert_edge(2, 6, InertHandle::new()));
+
+        assert!(graph.insert_edge(3, 4, InertHandle::new()));
+        assert!(graph.insert_edge(3, 7, InertHandle::new()));
+        assert!(graph.insert_edge(6, 7, InertHandle::new()));
+        assert_ett_component(
+            &graph.inner,
+            0,
+            [0, 1, 2, 3, 4, 5, 6, 7],
+            [[0, 1], [1, 2], [2, 3], [1, 4], [1, 5], [2, 6], [3, 7]],
+        );
+        assert_extra_edges(&graph, 0, [[3, 4], [6, 7]]);
+
+        assert!(graph.remove_edge(1, 2, InertHandle::new()));
+        assert_ett_component(
+            &graph.inner,
+            0,
+            [0, 1, 2, 3, 4, 5, 6, 7],
+            [[0, 1], [3, 4], [2, 3], [1, 4], [1, 5], [2, 6], [3, 7]],
+        );
+        assert_extra_edges(&graph, 0, [[6, 7]]);
+
+        assert!(graph.remove_edge(1, 4, NoHandle::new()));
+        assert_ett_component(&graph.inner, 0, [0, 1, 5], [[0, 1], [1, 5]]);
+        assert_extra_edges(&graph, 0, []);
+        assert_ett_component(
+            &graph.inner,
+            2,
+            [2, 3, 4, 6, 7],
+            [[3, 4], [2, 3], [2, 6], [3, 7]],
+        );
+        assert_extra_edges(&graph, 2, [[6, 7]]);
+    }
+
+    #[test]
+    fn test_dyngraph_split() {
+        let mut graph = DynGraph::default();
+        assert!(graph.insert_edge(0, 2, NoHandle::new()));
+
+        // Split:
+        assert!(graph.insert_edge(0, 1, InertHandle::new()));
+        assert!(graph.insert_edge(1, 2, InertHandle::new()));
+        assert!(graph.remove_edge(0, 2, InertHandle::new()));
+    }
+
+    #[test]
+    fn test_dyngraph_join() {
+        let mut graph = DynGraph::default();
+        assert!(graph.insert_edge(0, 1, NoHandle::new()));
+        assert!(graph.insert_edge(1, 2, NoHandle::new()));
+
+        // Join:
+        assert!(graph.insert_edge(0, 2, InertHandle::new()));
+        assert!(graph.remove_edge(0, 1, InertHandle::new()));
+        assert!(graph.remove_edge(1, 2, InertHandle::new()));
+    }
+
+    #[test]
+    fn test_dyngraph_contains() {
+        let mut graph = DynGraph::default();
+
+        assert!(graph.insert_edge(0, 1, NoHandle::new()));
+        assert!(graph.insert_edge(1, 2, NoHandle::new()));
+        assert!(graph.insert_edge(2, 3, NoHandle::new()));
+        assert!(graph.insert_edge(1, 4, NoHandle::new()));
+        assert!(graph.insert_edge(1, 5, NoHandle::new()));
+
+        assert!(graph.contains_edge(0, 1));
+        assert!(graph.contains_edge(2, 3));
+        assert!(!graph.contains_edge(0, 2));
+        assert!(!graph.contains_edge(9, 8));
     }
 }
