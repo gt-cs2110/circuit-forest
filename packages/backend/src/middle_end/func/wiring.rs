@@ -177,7 +177,9 @@ impl PhysicalComponent for Tunnel {
     }
 
     fn init_bounds(&self, ctx: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        let width = std::cmp::max(2, ctx.label.len() as u32).next_multiple_of(2);
+        // Each character is 3/4 of a tile wide. The end takes up another 1/2.
+        let columns = ctx.label.chars().count() as u32;
+        let width = (columns * 3 + 2).div_ceil(4).next_multiple_of(2);
         RelativeComponentBounds::single_port(width, 2, self.orientation)
     }
 }
@@ -212,4 +214,28 @@ impl PhysicalComponent for Probe {
 }
 
 #[cfg(test)]
-mod tests {}
+mod tests {
+    use super::*;
+    use crate::middle_end::MiddleRepr;
+
+    fn tunnel_bounds(orientation: Orientation, label: &str) -> [(i32, i32); 2] {
+        let mut repr = MiddleRepr::new();
+        let key = repr.add_circuit("main");
+        let RelativeComponentBounds { bounds, ports } = repr.circuit(key)
+            .component_bounds(Tunnel::new(orientation).into(), label);
+        assert_eq!(ports, [(0, 0)], "port should stay at the origin");
+        bounds
+    }
+
+    #[test]
+    fn tunnel_bounds_fit_label() {
+        assert_eq!(tunnel_bounds(Orientation::East, ""), [(-2, -1), (0, 1)]);
+        assert_eq!(tunnel_bounds(Orientation::East, "ab"), [(-2, -1), (0, 1)]);
+        assert_eq!(tunnel_bounds(Orientation::East, "abc"), [(-4, -1), (0, 1)]);
+        assert_eq!(tunnel_bounds(Orientation::East, "hello world"), [(-10, -1), (0, 1)]);
+        assert_eq!(tunnel_bounds(Orientation::West, "hello world"), [(0, -1), (10, 1)]);
+        assert_eq!(tunnel_bounds(Orientation::North, "hello world"), [(-5, 0), (5, 2)]);
+
+        assert_eq!(tunnel_bounds(Orientation::East, "éééé"), tunnel_bounds(Orientation::East, "eeee"));
+    }
+}

@@ -36,6 +36,7 @@
     } from "@/lib/geometry";
     import { onMenu } from "@/lib/menu";
     import { zoomBy, zoomScale, zoomTo } from "@/lib/zoom";
+    import Combobox from "../fields/Combobox.svelte";
     import LiveTextarea from "../fields/LiveTextarea.svelte";
     import ComponentShape from "./ComponentShape.svelte";
 
@@ -67,13 +68,8 @@
     let inspected = $state.raw<{ target: Target; position: Point } | null>(null);
 
     let editingId = $state.raw<ComponentId | null>(null);
-    /** The text component being edited on the canvas. */
-    const editing = $derived.by(() => {
-        const component = editor.view.components.find((c) => c.id === editingId);
-        if (component?.spec.props.type !== "Text") return null;
-        const { spec, bounds } = component;
-        return { label: spec.label, alignment: component.spec.props.alignment, bounds };
-    });
+    /** The text component or tunnel being edited on the canvas. */
+    const editing = $derived(editor.view.components.find((c) => c.id === editingId));
 
     const scale = $derived(zoomScale(editor.zoomLevel));
     const cell = $derived(GRID_SIZE * scale);
@@ -146,7 +142,8 @@
 
     function handlePointerDownCapture(e: PointerEvent) {
         pointer = toPixels(e);
-        if (e.target instanceof HTMLTextAreaElement) return;
+        // Only text editors are above the svg
+        if (e.target !== container && !(e.target instanceof SVGElement)) return;
         // commit any text being edited before the selection changes. sneaky bug
         commitFocused();
         inspected = null;
@@ -222,13 +219,16 @@
         else startMove(e);
     }
 
+    function setLabel(label: string) {
+        editor.updateSelected((s) => ({ ...s, label }));
+    }
     function handleDoubleClick(e: MouseEvent) {
         // The target is always the container since gestures capture the pointer
         const id = document
             .elementFromPoint(e.clientX, e.clientY)
             ?.closest<SVGElement>("[data-component]")?.dataset.component;
         const component = editor.view.components.find((c) => c.id === id);
-        if (component?.spec.props.type !== "Text") return;
+        if (!component || !isLabelInside(component.spec.props)) return;
 
         editor.viewport.clearSelection();
         editor.viewport.components.add(component.id);
@@ -690,36 +690,57 @@
     </svg>
 
     {#if editing}
-        {const { label, alignment, bounds } = $derived(editing)}
+        {const { id, spec, bounds } = $derived(editing)}
+        {const { props, label } = $derived(spec)}
         {const height = $derived(bounds.max.y - bounds.min.y)}
-        {const lines = $derived(label.split("\n").length)}
         <!-- The text itself is in the svg so only the caret and selection are visible -->
-        <LiveTextarea
-            aria-label="Edit text"
-            value={label}
-            oncommit={(label) => editor.updateSelected((s) => ({ ...s, label }))}
-            spellcheck={false}
-            class="absolute resize-none overflow-hidden font-mono whitespace-pre text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-transparent"
-            style="
-                left: {offset.x + (bounds.min.x + 0.5) * cell}px;
-                top: {offset.y + (bounds.min.y + 0.5) * cell}px;
-                width: {(bounds.max.x - bounds.min.x) * cell}px;
-                height: {height * cell}px;
-                padding-top: {((height - lines * LINE_HEIGHT) / 2) * cell}px;
-                font-size: {12 * scale}px;
-                line-height: {LINE_HEIGHT * cell}px;
-                text-align: {alignment.toLowerCase()};
-            "
-            onpointerdown={(e) => e.stopPropagation()}
-            onkeydown={(e) => {
-                if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
-            }}
-            onblur={() => (editingId = null)}
-            {@attach (field) => {
-                field.focus();
-                field.setSelectionRange(0, field.value.length);
-            }}
-        />
+        {const area = $derived(`
+            left: ${offset.x + (bounds.min.x + 0.5) * cell}px;
+            top: ${offset.y + (bounds.min.y + 0.5) * cell}px;
+            width: ${(bounds.max.x - bounds.min.x) * cell}px;
+            height: ${height * cell}px;
+            font-size: ${12 * scale}px;
+        `)}
+        {#if props.type === "Text"}
+            {const lines = $derived(label.split("\n").length)}
+            <LiveTextarea
+                aria-label="Edit text"
+                value={label}
+                oncommit={setLabel}
+                spellcheck={false}
+                class="absolute resize-none overflow-hidden font-mono whitespace-pre text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-transparent"
+                style="
+                    {area}
+                    padding-top: {((height - lines * LINE_HEIGHT) / 2) * cell}px;
+                    line-height: {LINE_HEIGHT * cell}px;
+                    text-align: {props.alignment.toLowerCase()};
+                "
+                onpointerdown={(e) => e.stopPropagation()}
+                onkeydown={(e) => {
+                    if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
+                }}
+                onblur={() => (editingId = null)}
+                {@attach (field) => {
+                    field.focus();
+                    field.setSelectionRange(0, field.value.length);
+                }}
+            />
+        {:else if props.type === "Tunnel"}
+            {const tip = { North: "top", East: "right", South: "bottom", West: "left" }}
+            <div class="contents" onpointerdown={(e) => e.stopPropagation()}>
+                <Combobox
+                    aria-label="Edit name"
+                    value={label}
+                    options={editor.otherTunnelNames(id)}
+                    oncommit={setLabel}
+                    class="absolute text-center font-mono text-transparent caret-black outline-none selection:bg-primary/30 selection:text-transparent"
+                    style="{area} padding-{tip[props.orientation]}: {cell / 2}px;"
+                    oninput={(e) => setLabel(e.currentTarget.value)}
+                    onblur={() => (editingId = null)}
+                    {@attach (field) => field.focus()}
+                />
+            </div>
+        {/if}
     {/if}
 
     {#if inspected && inspectedValue}

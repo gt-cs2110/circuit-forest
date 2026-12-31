@@ -116,6 +116,15 @@ class Editor {
         return probeBounds(port.position, props.orientation, this.signalOf(port).value);
     }
 
+    /** Gets the names of every tunnel besides this one. */
+    otherTunnelNames(id: ComponentId) {
+        const names = this.view.components
+            .filter((c) => c.id !== id && c.spec.props.type === "Tunnel")
+            .map((c) => c.spec.label.trim())
+            .filter((name) => name !== "");
+        return [...new Set(names)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    }
+
     // CIRCUITS
 
     /** Switches to a circuit and gets its latest state. */

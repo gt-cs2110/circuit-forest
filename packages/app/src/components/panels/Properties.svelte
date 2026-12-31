@@ -145,11 +145,14 @@
     {#if only || labelLocation}
         <div class="space-y-2 px-4 py-3">
             {#if only}
+                {const { type } = $derived(only.spec.props)}
                 {#key only.id}
                     <TextField
-                        label={only.spec.props.type === "Text" ? "Text" : "Label"}
+                        label={type === "Text" ? "Text" : type === "Tunnel" ? "Name" : "Label"}
                         value={only.spec.label}
-                        multiline={only.spec.props.type === "Text"}
+                        multiline={type === "Text"}
+                        mono={type === "Tunnel"}
+                        options={type === "Tunnel" ? editor.otherTunnelNames(only.id) : undefined}
                         oncommit={(label) => editor.updateSelected((s) => ({ ...s, label }))}
                     />
                 {/key}

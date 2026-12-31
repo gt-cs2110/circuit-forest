@@ -1,4 +1,5 @@
 <script lang="ts">
+    import Combobox from "./Combobox.svelte";
     import LiveTextarea from "./LiveTextarea.svelte";
 
     let {
@@ -7,6 +8,7 @@
         mono = false,
         multiline = false,
         stacked = multiline,
+        options,
         oncommit,
     }: {
         label: string;
@@ -17,6 +19,8 @@
         multiline?: boolean;
         /** Puts the label above the field instead of next to it. */
         stacked?: boolean;
+        /** Suggested values. */
+        options?: string[];
         /** The field is read-only without this. */
         oncommit?: (value: string) => void;
     } = $props();
@@ -36,6 +40,16 @@
         <LiveTextarea
             rows={4}
             value={value ?? ""}
+            {placeholder}
+            class={style}
+            readonly={!oncommit}
+            oncommit={(value) => oncommit?.(value)}
+        />
+    {:else if options}
+        <Combobox
+            aria-label={label}
+            value={value ?? ""}
+            {options}
             {placeholder}
             class={style}
             readonly={!oncommit}
