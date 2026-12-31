@@ -914,6 +914,13 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
         N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
+        // Remove non-tree edges
+        if let Some((extras, _)) = self.inner.get_agg_mut(p)
+            && extras.remove(&edge_key(p, q))
+        {
+            return true;
+        }
+
         let Some(mut rh) = self.inner.remove_edge(p, q, (DGAggHandle::new(), handle)) else {
             return false;
         };
@@ -1422,5 +1429,22 @@ mod test {
         assert!(graph.contains_edge(2, 3));
         assert!(!graph.contains_edge(0, 2));
         assert!(!graph.contains_edge(9, 8));
+    }
+
+    #[test]
+    fn test_dyngraph_remove_extra() {
+        let mut graph = DynGraph::default();
+        assert!(graph.insert_edge(0, 1, NoHandle::new()));
+        assert!(graph.insert_edge(1, 2, NoHandle::new()));
+        assert!(graph.insert_edge(2, 0, InertHandle::new()));
+        assert_extra_edges(&graph, 0, [[0, 2]]);
+
+        // Removing the edge which closes the loop should not affect the component:
+        assert!(graph.remove_edge(2, 0, InertHandle::new()));
+        assert!(!graph.contains_edge(0, 2));
+        assert_ett_component(&graph.inner, 0, [0, 1, 2], [[0, 1], [1, 2]]);
+        assert_extra_edges(&graph, 0, []);
+
+        assert!(!graph.remove_edge(2, 0, InertHandle::new()));
     }
 }
