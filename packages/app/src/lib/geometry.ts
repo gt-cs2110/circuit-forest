@@ -5,6 +5,18 @@ export const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y 
 export const round = (p: Point): Point => ({ x: Math.round(p.x), y: Math.round(p.y) });
 export const equal = (a: Point, b: Point) => a.x === b.x && a.y === b.y;
 
+/** The top left corner of the area containing all of the points. */
+export function minPoint(points: Point[]): Point {
+    return {
+        x: Math.min(...points.map((p) => p.x)),
+        y: Math.min(...points.map((p) => p.y)),
+    };
+}
+/** Limits an offset so that something with the given top left corner stays on the canvas. */
+export function keepOnCanvas(offset: Point, min: Point): Point {
+    return { x: Math.max(offset.x, -min.x), y: Math.max(offset.y, -min.y) };
+}
+
 export function boundsOf(a: Point, b: Point): Bounds {
     return {
         min: { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) },

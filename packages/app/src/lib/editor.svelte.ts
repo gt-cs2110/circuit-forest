@@ -1,5 +1,6 @@
 import {
     Project,
+    componentShape,
     type CircuitId,
     type CircuitInfo,
     type CircuitView,
@@ -15,10 +16,16 @@ import {
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
 import { openFile, saveFile } from "./files";
-import { add, wireId, type WireId } from "./geometry";
+import { add, keepOnCanvas, minPoint, wireId, type WireId } from "./geometry";
 import { withBitsize } from "./palette";
 
 const opposite: Record<Handedness, Handedness> = { TopLeft: "DownRight", DownRight: "TopLeft" };
+
+/** Pushes a component away from the edges of the canvas if it doesn't fit. */
+function pushOntoCanvas(spec: ComponentSpec): ComponentSpec {
+    const { bounds, ports } = componentShape(spec.props, spec.label);
+    return { ...spec, origin: keepOnCanvas(spec.origin, minPoint([bounds.min, ...ports])) };
+}
 
 /** Per subcircuit, selection and offset information. */
 class Viewport {
@@ -68,6 +75,15 @@ class Editor {
     );
     selectedWires = $derived(
         this.view.wires.map((w) => w.segment).filter((s) => this.viewport.wires.has(wireId(s))),
+    );
+    selectedMin = $derived(
+        minPoint([
+            ...this.selectedComponents.flatMap(({ bounds, ports }) => [
+                bounds.min,
+                ...ports.map((p) => p.position),
+            ]),
+            ...this.selectedWires.map((wire) => wire.start),
+        ]),
     );
 
     constructor() {
@@ -183,7 +199,10 @@ class Editor {
     }
     /** Updates every selected component, returning whether it succeeded. */
     updateSelected(update: (spec: ComponentSpec) => ComponentSpec) {
-        const updates = this.selectedComponents.map(({ id, spec }) => ({ id, spec: update(spec) }));
+        const updates = this.selectedComponents.map(({ id, spec }) => ({
+            id,
+            spec: pushOntoCanvas(update(spec)),
+        }));
         return this.#edit(() => this.#project.updateComponents(this.circuit.id, updates));
     }
     updateSelectedProps(update: (props: ComponentProps) => ComponentProps) {

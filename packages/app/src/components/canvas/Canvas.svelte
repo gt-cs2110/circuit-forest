@@ -18,6 +18,8 @@
         directions,
         equal,
         intersects,
+        keepOnCanvas,
+        minPoint,
         round,
         sub,
         wireId,
@@ -84,7 +86,9 @@
     const placingOrigin = $derived.by(() => {
         if (!placingShape || !pointer) return null;
         const { min, max } = placingShape.bounds;
-        return round(sub(toGrid(pointer), { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }));
+        const center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
+        const offset = round(sub(toGrid(pointer), center));
+        return keepOnCanvas(offset, minPoint([min, ...placingShape.ports]));
     });
 
     /** where a new wire would start from the hovered port or wire */
@@ -203,7 +207,8 @@
                 gesture = { ...gesture, end: position };
                 break;
             case "move": {
-                const delta = round(sub(position, gesture.start));
+                const offset = round(sub(position, gesture.start));
+                const delta = keepOnCanvas(offset, editor.selectedMin);
                 if (!equal(delta, gesture.delta)) gesture = { ...gesture, delta };
                 break;
             }
