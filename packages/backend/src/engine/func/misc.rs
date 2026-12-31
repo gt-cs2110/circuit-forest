@@ -1,5 +1,5 @@
 use crate::engine::state::{CircuitState, InnerFunctionState};
-use crate::engine::{CircuitGraphMap, CircuitKey};
+use crate::engine::{CircuitGraphMap, CircuitKey, FunctionPort, circuit_replace_port};
 use crate::engine::func::{Component, ComponentFn, PortProperties, PortType, PortUpdate, RunContext};
 
 /// A subcircuit component.
@@ -12,22 +12,31 @@ impl Subcircuit {
     pub fn new(key: CircuitKey) -> Self {
         Self { key }
     }
+
+    /// The circuit this component refers to.
+    pub fn key(&self) -> CircuitKey {
+        self.key
+    }
 }
 impl Component for Subcircuit {
     fn ports(&self, graphs: &CircuitGraphMap) -> Vec<PortProperties> {
         let graph = &graphs[self.key];
-
-        let mut entries: Vec<_> = graph.functions.values()
-            .filter_map(|f| match f.func {
-                ComponentFn::Input(n)  => Some(PortProperties { ty: PortType::Input,  bitsize: n.get_bitsize() }),
-                ComponentFn::Output(n) => Some(PortProperties { ty: PortType::Output, bitsize: n.get_bitsize() }),
-                _ => None
+        
+        let (keys, index) = graph.get_all_io();
+        keys.into_iter()
+            .enumerate()
+            .map(|(i, k)| PortProperties {
+                ty: match i < index {
+                    true => PortType::Input,
+                    false => PortType::Output
+                },
+                bitsize: match graph[k].func {
+                    ComponentFn::Input(n) => n.get_bitsize(),
+                    ComponentFn::Output(n) => n.get_bitsize(),
+                    _ => unreachable!()
+                }
             })
-            .collect();
-        // Fixed order
-        entries.sort_by_key(|p| p.ty);
-
-        entries
+            .collect()
     }
 
     fn initialize_inner_state(&self, graphs: &CircuitGraphMap) -> Option<InnerFunctionState> {
@@ -35,32 +44,27 @@ impl Component for Subcircuit {
     }
 
     fn run_inner(&self, ctx: RunContext<'_>) -> Vec<PortUpdate> {
-        // FIXME: This assumes that the order of inputs doesn't change between run.
         let Some(InnerFunctionState::Subcircuit(st)) = ctx.inner_state else {
             unreachable!("Subcircuit's inner state was unexpectedly not a CircuitState");
         };
 
-        let mut i = 0;
-        for ((fk, fst), &value) in st.functions.iter_mut()
-            .filter(|&(k, _)| matches!(&ctx.graphs[self.key][k].func, ComponentFn::Input(_)))
-            .zip(ctx.new_ports)
-        {
-            // FIXME: This is equivalent to [`Circuit::replace_port`].
-            let result = fst.replace_port(0, value);
-            if let Some(wire) = ctx.graphs[self.key].functions[fk].links[0] {
-                st.transient.mark_update(wire, true);
-            }
-            assert!(result.is_ok(), "Port update should have the correct bitsize");
+        let graph = &ctx.graphs[self.key];
+        let (keys, index) = graph.get_all_io();
 
-            i += 1;
+        for (&gate, &value) in std::iter::zip(&keys[..index], ctx.new_ports) {
+            let result = circuit_replace_port(graph, &mut st.functions[gate], &mut st.transient, FunctionPort { gate, index: 0 }, value);
+            assert!(result.is_ok(), "Port update should have the correct bitsize");
         }
 
         st.propagate(ctx.graphs, self.key);
-        st.functions.iter()
-            .filter(|&(k, _)| matches!(&ctx.graphs[self.key][k].func, ComponentFn::Output(_)))
-            .map(|(_, f)| f.get_port(0))
-            .zip(i..)
-            .map(|(value, index)| PortUpdate { index, value })
+
+        keys[index..]
+            .iter()
+            .enumerate()
+            .map(|(i, &gate)| PortUpdate {
+                index: index + i,
+                value: st.functions[gate].get_port(0),
+            })
             .collect()
     }
 }

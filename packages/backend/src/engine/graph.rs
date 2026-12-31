@@ -6,11 +6,12 @@
 //! - [`FunctionNode`]: Nodes which represent components
 
 use std::collections::HashSet;
+use std::num::NonZero;
 use std::ops::{Index, IndexMut};
 
-use slotmap::{SlotMap, new_key_type};
+use slotmap::{SecondaryMap, SlotMap, new_key_type};
 
-use crate::engine::CircuitGraphMap;
+use crate::engine::{CircuitGraphMap, CircuitKey};
 use crate::engine::func::{Component, ComponentFn, PortProperties};
 
 new_key_type! {
@@ -63,6 +64,13 @@ pub struct FunctionNode {
     pub(crate) port_props: Vec<PortProperties>,
     // Value nodes each port is connected to (if connected to a port).
     pub(crate) links: Vec<Option<ValueKey>>,
+    /// A monotonic index which allows functions to be ordered.
+    /// This is particularly useful for ordering inputs and outputs
+    /// (especially for the purposes of subcircuits).
+    /// 
+    /// This value is set when it is added to a [`CircuitGraph`],
+    /// and is `None` otherwise.
+    pub(crate) order: Option<NonZero<usize>>,
 }
 impl FunctionNode {
     /// Creates a new function node with the specified component function type.
@@ -70,17 +78,22 @@ impl FunctionNode {
         let port_props = func.ports(graphs);
         let links = vec![None; port_props.len()];
         
-        Self { func, links, port_props }
+        Self { func, links, port_props, order: None }
     }
 }
 
 /// A circuit structure.
-#[derive(Default)]
 pub struct CircuitGraph {
     /// All value nodes of the circuit.
     pub(crate) values: SlotMap<ValueKey, ValueNode>,
     /// All function nodes of the circuit.
     pub(crate) functions: SlotMap<FunctionKey, FunctionNode>,
+    /// Monotonic order index counter, used to assign order values to functions.
+    order_index: NonZero<usize>,
+    /// A map which indicates how many times a subcircuit is referenced in this graph.
+    /// 
+    /// Note that a circuit should not be deleted unless they have no references.
+    subcircuit_refs: SecondaryMap<CircuitKey, usize>
 }
 impl CircuitGraph {
     /// Adds a new value node to the graph and returns its index.
@@ -90,7 +103,13 @@ impl CircuitGraph {
 
     /// Adds a new function node to the graph (using the provided component function)
     /// and returns its index.
-    pub fn add_function(&mut self, node: FunctionNode) -> FunctionKey {
+    pub fn add_function(&mut self, mut node: FunctionNode) -> FunctionKey {
+        node.order.replace(self.order_index);
+        self.order_index = self.order_index.checked_add(1).unwrap();
+
+        if let ComponentFn::Subcircuit(c) = node.func {
+            *self.subcircuit_ref_count(c.key()) += 1;
+        }
         self.functions.insert(node)
     }
 
@@ -116,7 +135,11 @@ impl CircuitGraph {
     pub fn remove_function(&mut self, gate: FunctionKey) -> bool {
         if self.functions.contains_key(gate) {
             self.clear_edges(gate);
-            self.functions.remove(gate);
+            let node = self.functions.remove(gate).unwrap();
+
+            if let ComponentFn::Subcircuit(c) = node.func {
+                *self.subcircuit_ref_count(c.key()) -= 1;
+            }
             true
         } else {
             false
@@ -203,8 +226,53 @@ impl CircuitGraph {
         }
         self.recalculate_bitsize(main);
     }
+
+    /// Gets the function keys for all inputs and outputs for the circuit.
+    /// 
+    /// This returns the input/output list and an index, such that
+    /// - `0..index` => all the inputs
+    /// - `index..` => all the outputs
+    /// 
+    /// Each half is ordered in function order.
+    pub(crate) fn get_all_io(&self) -> (Vec<FunctionKey>, usize) {
+        let mut io: Vec<_> = self.functions.keys()
+            .filter(|&k| matches!(self[k].func, ComponentFn::Input(_) | ComponentFn::Output(_)))
+            .collect();
+
+        io.sort_by_key(|&k| {
+            let f = &self[k];
+            let is_output = matches!(f.func, ComponentFn::Output(_));
+            let order = f.order.expect("expected order to exist");
+            (is_output, order)
+        });
+        let index = io.partition_point(|&k| !matches!(self[k].func, ComponentFn::Output(_)));
+
+        (io, index)
+    }
+
+    fn subcircuit_ref_count(&mut self, circuit: CircuitKey) -> &mut usize {
+        self.subcircuit_refs.entry(circuit)
+            .expect("circuit to still exist")
+            .or_default()
+
+    }
+
+    /// Checks whether the given circuit uses the specified subcircuit.
+    pub(crate) fn uses_subcircuit(&self, circuit: CircuitKey) -> bool {
+        self.subcircuit_refs.get(circuit).is_some_and(|&n| n > 0)
+    }
 }
 
+impl Default for CircuitGraph {
+    fn default() -> Self {
+        Self {
+            values: Default::default(),
+            functions: Default::default(),
+            order_index: NonZero::new(1).unwrap(),
+            subcircuit_refs: Default::default()
+        }
+    }
+}
 impl Index<ValueKey> for CircuitGraph {
     type Output = ValueNode;
 
@@ -243,7 +311,7 @@ impl std::fmt::Debug for CircuitGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::func::{ComponentFn, Gate, GateKind, Not};
+    use crate::engine::func::{ComponentFn, Gate, GateKind, Not, Subcircuit};
 
     #[test]
     fn test_join() {
@@ -315,5 +383,32 @@ mod tests {
         // Verify function nodes
         assert_eq!(graph.functions[func1].links[0], Some(value1));
         assert_eq!(graph.functions[func2].links[0], Some(value2));
+    }
+
+    #[test]
+    fn test_subcircuit_ref() {
+        let mut graphs = CircuitGraphMap::default();
+
+        let g0 = graphs.insert(Default::default());
+        let g1 = graphs.insert(Default::default());
+
+        let sc = ComponentFn::Subcircuit(Subcircuit::new(g0));
+
+        let f0 = {
+            let node = FunctionNode::new(sc, &graphs);
+            graphs[g1].add_function(node)
+        };
+        assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
+        
+        let f1 = {
+            let node = FunctionNode::new(sc, &graphs);
+            graphs[g1].add_function(node)
+        };
+        assert_eq!(graphs[g1].subcircuit_refs[g0], 2);
+        
+        graphs[g1].remove_function(f0);
+        assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
+        graphs[g1].remove_function(f1);
+        assert!(graphs[g1].subcircuit_refs.get(g0).is_none_or(|&n| n == 0));
     }
 }

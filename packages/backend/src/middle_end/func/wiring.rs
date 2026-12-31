@@ -13,7 +13,7 @@ pub struct Pin {
     is_input: bool,
     orientation: Orientation
 }
-impl Pin{
+impl Pin {
     /// Creates a new instance of the pin with specified bitsize and whether it's an input or output.
     pub fn new(bitsize: u8, is_input: bool, orientation: Orientation) -> Self {
         Self {
@@ -21,6 +21,11 @@ impl Pin{
             is_input,
             orientation
         }
+    }
+
+    /// Gets the orientation of the pin.
+    pub fn get_orientation(&self) -> Orientation {
+        self.orientation
     }
 }
 impl PhysicalComponent for Pin {
