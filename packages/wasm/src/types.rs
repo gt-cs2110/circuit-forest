@@ -236,10 +236,24 @@ pub struct PortView {
     pub position: Point,
     /// The bits at this port, from most to least significant (`0`, `1`, `X`, or `Z`).
     pub value: String,
+    /// The bitsize this port needs. Ports which work with any bitsize (e.g., tunnels) don't have this.
+    pub bitsize: Option<u8>,
+    /// The bits this port is outputting, which can differ from `value` if there is a short circuit.
+    pub driven: Option<String>,
+    pub issue: Option<Issue>,
 }
 #[derive(Serialize, Tsify)]
 pub struct WireView {
     pub segment: Segment,
     /// The bits in this wire, from most to least significant (`0`, `1`, `X`, or `Z`).
     pub value: String,
+    pub issue: Option<Issue>,
+}
+
+/// A problem with everything connected to a wire or port.
+#[derive(Serialize, Tsify, Clone, Copy)]
+pub enum Issue {
+    MismatchedBitsizes,
+    ShortCircuit,
+    Oscillation,
 }

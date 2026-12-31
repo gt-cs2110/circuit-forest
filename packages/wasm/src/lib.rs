@@ -5,7 +5,8 @@
 
 mod types;
 
-use circuitsim_engine::engine::{CircuitKey, FunctionPort};
+use circuitsim_engine::engine::state::ValueIssue;
+use circuitsim_engine::engine::{CircuitKey, FunctionPort, ValueKey};
 use circuitsim_engine::middle_end::func::PhysicalComponentKind;
 use circuitsim_engine::middle_end::serialize::{CircuitFile, SerdeError};
 use circuitsim_engine::middle_end::wire::Wire;
@@ -139,18 +140,32 @@ impl Project {
         let state = circuit.get_circuit_state();
         let wire_set = circuit.get_wire_set();
 
+        let find_issue = |key: ValueKey| {
+            let issues = state.get_issues(key);
+            if issues.contains(&ValueIssue::MismatchedBitsizes) {
+                Some(Issue::MismatchedBitsizes)
+            } else if issues.contains(&ValueIssue::ShortCircuit) {
+                Some(Issue::ShortCircuit)
+            } else if issues.contains(&ValueIssue::OscillationDetected) {
+                Some(Issue::Oscillation)
+            } else {
+                None
+            }
+        };
+
         let components = circuit.get_components()
             .map(|(key, c)| {
                 let ports = c.ports.iter()
                     .enumerate()
                     .map(|(index, &position)| {
-                        // A port without a wire only has the value the component gives it.
-                        let value = wire_set.find_key(position)
-                            .map(|k| state.get_node_value(k))
-                            .or_else(|| c.gate.map(|gate| state.get_port_value(FunctionPort { gate, index })));
+                        let key = wire_set.find_key(position);
+                        let port = c.gate.map(|gate| FunctionPort { gate, index });
                         PortView {
                             position: position.into(),
-                            value: value.map(|v| v.to_string()).unwrap_or_default(),
+                            value: key.map(|k| state.get_node_value(k).to_string()).unwrap_or_default(),
+                            bitsize: port.map(|p| state.get_port_value(p).len()),
+                            driven: port.and_then(|p| circuit.get_driven_value(p)).map(|v| v.to_string()),
+                            issue: key.and_then(find_issue),
                         }
                     })
                     .collect();
@@ -171,6 +186,7 @@ impl Project {
             .map(|(wire, key)| WireView {
                 segment: wire.into(),
                 value: state.get_node_value(key).to_string(),
+                issue: find_issue(key),
             })
             .collect();
 
