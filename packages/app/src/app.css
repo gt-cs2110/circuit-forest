@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
 @theme {
+    --text-xxs: 0.625rem;
+
     --color-foreground: var(--foreground);
     --color-foreground-highlight: var(--foreground-highlight);
     --color-foreground-muted: var(--foreground-muted);
@@ -31,6 +33,7 @@
     --color-wire-low: var(--wire-low);
     --color-wire-floating: var(--wire-floating);
     --color-wire-error: var(--wire-error);
+    --color-wire-mismatch: var(--wire-mismatch);
 }
 
 @utility grid-cols-fill-* {
@@ -72,6 +75,7 @@
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-700);
         --wire-error: var(--color-red-500);
+        --wire-mismatch: var(--color-orange-500);
     }
 
     html[data-theme="light-contrast"] {
@@ -93,6 +97,7 @@
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-700);
         --wire-error: var(--color-red-500);
+        --wire-mismatch: var(--color-orange-500);
     }
 
     html[data-theme="dark"] {
@@ -114,6 +119,7 @@
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-600);
         --wire-error: var(--color-red-500);
+        --wire-mismatch: var(--color-orange-500);
     }
 
     html[data-theme="dark-contrast"] {
@@ -135,6 +141,7 @@
         --wire-low: var(--color-green-700);
         --wire-floating: var(--color-blue-600);
         --wire-error: var(--color-red-500);
+        --wire-mismatch: var(--color-orange-500);
     }
 
     /* Reveals a new theme from the settings button in the bottom left. */

@@ -10,7 +10,14 @@
     } from "circuitsim-wasm";
     import { onMount } from "svelte";
     import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP, LINE_HEIGHT } from "@/lib/consts";
-    import { bitCells, isLabelInside, junctions, toggleableBits, valueColor } from "@/lib/display";
+    import {
+        bitCells,
+        isLabelInside,
+        issueLabels,
+        junctions,
+        signalColor,
+        toggleableBits,
+    } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
     import {
@@ -495,12 +502,13 @@
                             : undefined
                     }
                 >
-                    {#each ports as { position, value }, i (i)}
+                    {#each ports as port, i (i)}
+                        {const { position } = $derived(port)}
                         <circle
                             cx={position.x * GRID_SIZE}
                             cy={position.y * GRID_SIZE}
                             r={DOT_RADIUS}
-                            fill={valueColor(value)}
+                            fill={signalColor(port)}
                             stroke="transparent"
                             stroke-width="4"
                             onpointerdown={(e) => startWire(e, { component: id })}
@@ -510,7 +518,8 @@
                 </g>
             {/each}
 
-            {#each editor.view.wires as { segment, value } (wireId(segment))}
+            {#each editor.view.wires as wire (wireId(wire.segment))}
+                {const { segment } = $derived(wire)}
                 {const selected = $derived(editor.viewport.wires.has(wireId(segment)))}
                 {const moved = $derived(selected ? delta : null)}
                 <g
@@ -521,7 +530,7 @@
                     }
                 >
                     {#if selected}{@render line(segment, "var(--color-primary)", 5)}{/if}
-                    {#if moved}{@render line(segment, valueColor(value), 2)}{/if}
+                    {#if moved}{@render line(segment, signalColor(wire), 2)}{/if}
                 </g>
                 <g
                     data-wire={wireId(segment)}
@@ -529,7 +538,7 @@
                     onpointerdown={(e) => handleWireDown(e, segment)}
                     onpointerover={() => (hovered = { wire: wireId(segment) })}
                 >
-                    {@render line(segment, valueColor(value), 2)}
+                    {@render line(segment, signalColor(wire), 2)}
                     {@render line(segment, "transparent", 6)}
                     <!-- Larger hitboxes cover the hitboxes of wider ports & make wires easier to extend -->
                     {#each [segment.start, segment.end] as { x, y }, i (i)}
@@ -545,15 +554,47 @@
 
             <g class="pointer-events-none">
                 {#each
-                    junctions(editor.view) as { position, value } (`${position.x},${position.y}`)
+                    junctions(editor.view) as { position, signal } (`${position.x},${position.y}`)
                 }
                     <circle
                         cx={position.x * GRID_SIZE}
                         cy={position.y * GRID_SIZE}
                         r={DOT_RADIUS}
-                        fill={valueColor(value)}
+                        fill={signalColor(signal)}
                     />
                 {/each}
+
+                {#if !delta}
+                    {#each
+                        issueLabels(editor.view) as {
+                            position,
+                            issue,
+                            text,
+                        } (`${position.x},${position.y}`)
+                    }
+                        {const width = $derived(text.length * 6 + 6)}
+                        <g
+                            data-testid="issue-label"
+                            transform="translate({position.x * GRID_SIZE} {position.y * GRID_SIZE -
+                            18})"
+                        >
+                            <rect
+                                x={-width / 2}
+                                y={-7}
+                                {width}
+                                height={14}
+                                rx={3}
+                                fill={signalColor({ value: "", issue })}
+                            />
+                            <text
+                                text-anchor="middle"
+                                class="translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
+                            >
+                                {text}
+                            </text>
+                        </g>
+                    {/each}
+                {/if}
 
                 {#if hoverPoint}
                     <circle
