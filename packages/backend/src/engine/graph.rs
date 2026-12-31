@@ -215,6 +215,29 @@ impl CircuitGraph {
         }
         self.recalculate_bitsize(main);
     }
+
+    /// Gets the function keys for all inputs and outputs for the circuit.
+    /// 
+    /// This returns the input/output list and an index, such that
+    /// - `0..index` => all the inputs
+    /// - `index..` => all the outputs
+    /// 
+    /// Each half is ordered in function order.
+    pub(crate) fn get_all_io(&self) -> (Vec<FunctionKey>, usize) {
+        let mut io: Vec<_> = self.functions.keys()
+            .filter(|&k| matches!(self[k].func, ComponentFn::Input(_) | ComponentFn::Output(_)))
+            .collect();
+
+        io.sort_by_key(|&k| {
+            let f = &self[k];
+            let is_output = matches!(f.func, ComponentFn::Output(_));
+            let order = f.order.expect("expected order to exist");
+            (is_output, order)
+        });
+        let index = io.partition_point(|&k| !matches!(self[k].func, ComponentFn::Output(_)));
+
+        (io, index)
+    }
 }
 
 impl Default for CircuitGraph {

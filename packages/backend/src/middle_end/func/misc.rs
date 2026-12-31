@@ -1,5 +1,7 @@
+use slotmap::SparseSecondaryMap;
+
 use crate::engine::{CircuitKey, func};
-use crate::middle_end::func::{ComponentBounds, PhysicalComponent, PhysicalInitContext, RelativeComponentBounds};
+use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalInitContext, RelativeComponentBounds};
 
 /// A subcircuit component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
@@ -22,12 +24,58 @@ impl PhysicalComponent for Subcircuit {
         Some(func::Subcircuit::new(self.key).into())
     }
 
-    fn component_name(&self) ->  &'static str {
+    fn component_name(&self) -> &'static str {
         "Subcircuit"
     }
 
     fn init_bounds(&self, ctx: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        todo!()
+        // To implement subcircuit ports, we check the position and orientation of each pin in the circuit.
+        // Each side of the circuit gets all of the pins of the specific orientation,
+        //     in the order they appear spatially.
+        // Note that the pins aren't centered.
+
+        let graph = &ctx.circuit.repr.engine.graphs[self.key];
+        let physical = &ctx.circuit.repr.physical[self.key];
+
+        let (keys, _) = graph.get_all_io();
+
+        let n_ports = keys.len();
+        let mut key_map: SparseSecondaryMap<_, _> = keys.into_iter()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect();
+        
+        let mut port_data: [_; 4] = std::array::from_fn(|_| vec![]);
+        for c in physical.components.values() {
+            if let Some(gate) = c.gate && let Some(i) = key_map.remove(gate) {
+                let origin = c.origin;
+                let orientation = super::Pin::try_from(c.inner).unwrap().get_orientation();
+                port_data[orientation.invert() as usize].push((origin, i));
+            }
+        }
+        for p in &mut port_data {
+            p.sort();
+        }
+
+        let n_ports_per_orient = port_data.each_ref().map(|a| a.len() as i32);
+        let xmax = n_ports_per_orient[Orientation::North as usize].max(n_ports_per_orient[Orientation::South as usize]);
+        let ymax = n_ports_per_orient[Orientation::East as usize].max(n_ports_per_orient[Orientation::West as usize]);
+        
+        let mut ports = vec![None; n_ports];
+        for (oidx, line_ports) in std::iter::zip(0.., port_data) {
+            let coord = |i| match Orientation::try_from(oidx).unwrap() {
+                Orientation::North => (2 * i, 0),
+                Orientation::South => (2 * i, 2 * ymax),
+                Orientation::East => (2 * xmax, 2 * i),
+                Orientation::West => (0, 2 * i),
+            };
+
+            for (lidx, (_, pidx)) in std::iter::zip(0.., line_ports) {
+                ports[pidx].replace(coord(lidx));
+            }
+        }
+        let ports: Vec<_> = ports.into_iter().flatten().collect();
+        RelativeComponentBounds::new((2 * xmax, 2 * ymax), ports)
     }
 }
 #[cfg(feature="serde")]

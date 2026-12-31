@@ -16,23 +16,21 @@ impl Subcircuit {
 impl Component for Subcircuit {
     fn ports(&self, graphs: &CircuitGraphMap) -> Vec<PortProperties> {
         let graph = &graphs[self.key];
-
-        let mut entries: Vec<_> = graph.functions.values()
-            .filter_map(|f| {
-                let props = match f.func {
-                    ComponentFn::Input(n)  => Some(PortProperties { ty: PortType::Input,  bitsize: n.get_bitsize() }),
-                    ComponentFn::Output(n) => Some(PortProperties { ty: PortType::Output, bitsize: n.get_bitsize() }),
-                    _ => None
-                }?;
-
-                Some((f.order.expect("function node to have an order"), props))
-            })
-            .collect();
         
-        // Fixed order
-        entries.sort_by_key(|p| p.0);
-        entries.into_iter()
-            .map(|(_, p)| p)
+        let (keys, index) = graph.get_all_io();
+        keys.into_iter()
+            .enumerate()
+            .map(|(i, k)| PortProperties {
+                ty: match i < index {
+                    true => PortType::Input,
+                    false => PortType::Output
+                },
+                bitsize: match graph[k].func {
+                    ComponentFn::Input(n) => n.get_bitsize(),
+                    ComponentFn::Output(n) => n.get_bitsize(),
+                    _ => unreachable!()
+                }
+            })
             .collect()
     }
 
@@ -46,23 +44,22 @@ impl Component for Subcircuit {
         };
 
         let graph = &ctx.graphs[self.key];
-        let mut i = 0;
-        for ((gate, func_state), &value) in st.functions.iter_mut()
-            .filter(|&(k, _)| matches!(&graph[k].func, ComponentFn::Input(_)))
-            .zip(ctx.new_ports)
-        {
-            let result = circuit_replace_port(graph, func_state, &mut st.transient, FunctionPort { gate, index: 0 }, value);
-            assert!(result.is_ok(), "Port update should have the correct bitsize");
+        let (keys, index) = graph.get_all_io();
 
-            i += 1;
+        for (&gate, &value) in std::iter::zip(&keys[..index], ctx.new_ports) {
+            let result = circuit_replace_port(graph, &mut st.functions[gate], &mut st.transient, FunctionPort { gate, index: 0 }, value);
+            assert!(result.is_ok(), "Port update should have the correct bitsize");
         }
 
         st.propagate(ctx.graphs, self.key);
-        st.functions.iter()
-            .filter(|&(k, _)| matches!(&graph[k].func, ComponentFn::Output(_)))
-            .map(|(_, f)| f.get_port(0))
-            .zip(i..)
-            .map(|(value, index)| PortUpdate { index, value })
+
+        keys[index..]
+            .iter()
+            .enumerate()
+            .map(|(i, &gate)| PortUpdate {
+                index: index + i,
+                value: st.functions[gate].get_port(0),
+            })
             .collect()
     }
 }

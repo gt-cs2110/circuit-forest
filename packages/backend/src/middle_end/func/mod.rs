@@ -91,6 +91,17 @@ pub struct InvalidNum(());
 pub enum Orientation {
     North, South, #[default] East, West
 }
+impl Orientation {
+    /// Inverts the orientation.
+    pub fn invert(self) -> Self {
+        match self {
+            Self::North => Self::South,
+            Self::South => Self::North,
+            Self::East => Self::West,
+            Self::West => Self::East,
+        }
+    }
+}
 impl TryFrom<u8> for Orientation {
     type Error = InvalidNum;
 
