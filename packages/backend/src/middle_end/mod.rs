@@ -9,7 +9,7 @@ use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use thiserror::Error;
 
 use crate::engine::debug::DebugMap;
-use crate::engine::{Circuit, CircuitForest, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
+use crate::engine::{Circuit, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
 use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, RelativeComponentBounds, coord_add};
 use crate::middle_end::string_interner::StringInterner;
 use crate::middle_end::wire::{ValueFinalizer, Wire, WireSet};
@@ -297,18 +297,11 @@ impl ValueFinalizer for CircuitFinalizer<'_> {
         self.engine.join(into, keys);
     }
 
-    fn split(&mut self, key: ValueKey, split_off: &[(ComponentKey, usize)]) -> ValueKey {
-        let split_off = split_off.iter()
-            .filter_map(|&(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
-        self.engine.split(key, split_off)
-    }
-    
-    fn connect_port(&mut self, gate: ComponentKey, index: usize, key: ValueKey) {
-        if let Some(props) = self.components.get(gate)
-            && let Some(gate) = props.gate
-        {
-            self.engine.connect_one(key, FunctionPort { gate, index });
-        }
+    fn connect(&mut self, key: ValueKey, ports: &[wire::MeshKey]) {
+        let ports = ports.iter()
+            .filter_map(|&mk| mk.try_into().ok())
+            .filter_map(|(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
+        self.engine.connect(key, ports);
     }
 }
 impl MiddleCircuit<'_> {
@@ -352,14 +345,18 @@ impl MiddleCircuit<'_> {
             // Add tunnel to wire set:
                 let &[coord] = props.ports.as_slice() else { unreachable!("Tunnel should have 1 port") };
                 let sym = tunnel_interner.add_ref(&props.label);
-                wires.add_tunnel(coord, key, sym, &mut finalizer)
-                    .expect("Expected tunnel addition to be successful");
+                assert!(
+                    wires.add_tunnel(coord, key, sym, &mut finalizer),
+                    "Expected tunnel addition to be successful"
+                );
             }
         } else {
             // Add port to wire set:
             for (index, &c) in props.ports.iter().enumerate() {
-                wires.add_port(c, key, index, &mut finalizer)
-                    .expect("Expected port addition to be successful");
+                assert!(
+                    wires.add_port(c, key, index, &mut finalizer),
+                    "Expected port addition to be successful"
+                );
             }
         }
     }
@@ -438,7 +435,7 @@ impl MiddleCircuit<'_> {
             components
         };
 
-        wires.add_wire(w, &mut finalizer).is_some()
+        wires.add_wire(w, &mut finalizer)
     }
 
     /// Removes a wire to the circuit and updates the circuit
@@ -571,9 +568,15 @@ impl MiddleCircuit<'_> {
         circ!(self.engine).propagate();
     }
 
+    /// Gets the wire set of this circuit.
     pub fn get_wire_set(&self) -> &WireSet {
         &circ!(self.physical).wires
     }
+    /// Gets the engine circuit graph of this circuit.
+    pub fn get_circuit_graph(&self) -> &CircuitGraph {
+        &circ!(self.graph)
+    }
+    /// Gets the engine circuit state of this circuit.
     pub fn get_circuit_state(&self) -> &CircuitState {
         &circ!(self.state)
     }
@@ -588,6 +591,7 @@ impl MiddleCircuit<'_> {
         circ!(self.physical).components.contains_key(key)
     }
 
+    /// Gets all of the functional components of the circuit and their properties.
     pub fn get_components(&self) -> impl Iterator<Item=(ComponentKey, &ComponentProps)> {
         circ!(self.physical).components.iter()
     }
@@ -797,18 +801,19 @@ mod tests {
         let second = circuit.add_component(tunnel("A", p)).unwrap();
         assert!(circuit.add_wire(Wire::from_endpoints(p, r).unwrap()));
 
-        let kc = circuit.get_wire_set().find_key((constant, 0)).unwrap();
-        assert_eq!(circuit.get_wire_set().find_key(r), Some(kc));
-
+        let c = (constant, 0).into();
+        assert!(circuit.get_wire_set().is_connected(r.into(), c));
+        
         circuit.remove_component(first).unwrap();
-        assert_eq!(circuit.get_wire_set().find_key(r), Some(kc), "wire should stay connected when one of two identical tunnels removed");
+        assert!(circuit.get_wire_set().is_connected(r.into(), c), "wire should stay connected when one of two identical tunnels removed");
         circuit.propagate();
-        assert_eq!(circuit.get_circuit_state().get_node_value(kc), bitarr![1], "wire should stay connected when one of two identical tunnels removed");
+        let kr = circuit.get_wire_set().find_key(r).unwrap();
+        assert_eq!(circuit.get_circuit_state().get_node_value(kr), bitarr![1], "wire should stay connected when one of two identical tunnels removed");
 
         circuit.remove_component(second).unwrap();
-        let kr = circuit.get_wire_set().find_key(r).unwrap();
-        assert_ne!(kr, kc, "wire should disconnect when both identical tunnels removed");
+        assert!(!circuit.get_wire_set().is_connected(r.into(), c), "wire should disconnect when both identical tunnels removed");
         circuit.propagate();
+        let kr = circuit.get_wire_set().find_key(r).unwrap();
         assert_eq!(circuit.get_circuit_state().get_node_value(kr), bitarr![], "wire should disconnect when both identical tunnels removed");
     }
 

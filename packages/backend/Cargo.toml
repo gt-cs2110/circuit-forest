@@ -9,7 +9,7 @@ serde = ["dep:serde", "dep:serde_json"]
 ts = ["serde", "dep:tsify", "dep:wasm-bindgen"]
 
 [dependencies]
-petgraph = "0.8.3"
+rand = "0.10.5"
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 serde_json = { version = "1.0.145", optional = true }
 slotmap = "1.0.7"
