@@ -2,7 +2,7 @@
     import type {
         Alignment,
         ComponentProps,
-        ComponentSpec,
+        ComponentView,
         Handedness,
         Orientation,
     } from "circuitsim-wasm";
@@ -41,13 +41,13 @@
      *
      * Returns return null if any of them don't have it, and the value is undefined if values are different.
      */
-    function common<T>(get: (props: ComponentProps, spec: ComponentSpec) => T | undefined) {
-        const values = specs.map((s) => get(s.props, s));
+    function common<T>(get: (props: ComponentProps, component: ComponentView) => T | undefined) {
+        const values = selected.map((c) => get(c.spec.props, c));
         if (values.length === 0 || values.includes(undefined)) return null;
         return { value: values.every((v) => v === values[0]) ? values[0] : undefined };
     }
     const labelLocation = $derived(
-        common((p, spec) => (isLabelInside(p) ? undefined : spec.labelLocation)),
+        common((p, { spec }) => (isLabelInside(p) ? undefined : spec.labelLocation)),
     );
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
@@ -56,13 +56,18 @@
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
     const alignment = $derived(common((p) => (p.type === "Text" ? p.alignment : undefined)));
-    const binary = $derived(common((p) => (p.type === "Constant" ? p.value : undefined)));
-    const decimal = $derived(
-        common((p) => {
-            if (p.type !== "Constant") return undefined;
-            return /^[01]+$/.test(p.value) ? BigInt(`0b${p.value}`).toString() : "";
+    const binary = $derived(
+        common((p, { ports }) => {
+            if (p.type === "Constant") return p.value;
+            return p.type === "Probe" ? ports[0].value : undefined;
         }),
     );
+    const decimal = $derived.by(() => {
+        const bits = binary?.value;
+        if (bits === undefined) return undefined;
+        return /^[01]+$/.test(bits) ? BigInt(`0b${bits}`).toString() : "";
+    });
+    const isConstant = $derived(specs.every((s) => s.props.type === "Constant"));
 
     function setConstant(input: string, base: 2 | 10) {
         const valid = base === 2 ? /^[01]{1,64}$/ : /^\d{1,20}$/;
@@ -201,19 +206,19 @@
             }
         />
     {/if}
-    {#if decimal && binary}
+    {#if binary}
         {#key selected.map((c) => c.id).join()}
             <TextField
                 label="Decimal"
-                value={decimal.value}
+                value={decimal}
                 mono
-                oncommit={(input) => setConstant(input, 10)}
+                oncommit={isConstant ? (input) => setConstant(input, 10) : undefined}
             />
             <TextField
                 label="Binary"
                 value={binary.value}
                 mono
-                oncommit={(input) => setConstant(input, 2)}
+                oncommit={isConstant ? (input) => setConstant(input, 2) : undefined}
             />
         {/key}
     {/if}

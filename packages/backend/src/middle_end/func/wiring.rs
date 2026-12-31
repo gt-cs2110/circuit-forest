@@ -183,18 +183,18 @@ impl PhysicalComponent for Tunnel {
 }
 
 /// A probe.
+/// 
+/// The value can be any bitsize, but the bounds are always the same so that wires don't affect them.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Probe {
-    orientation: Orientation,
-    #[cfg_attr(feature="ts", tsify(type="number"))]
-    bitsize: BitSize
+    orientation: Orientation
 }
 impl Probe {
     /// Creates a new instance of the probe with specified orientation.
-    pub fn new(orientation: Orientation, bitsize: u8) -> Self {
-        Self { orientation, bitsize: BitSize::new_clamped(bitsize) }
+    pub fn new(orientation: Orientation) -> Self {
+        Self { orientation }
     }
 }
 impl PhysicalComponent for Probe {
@@ -207,7 +207,7 @@ impl PhysicalComponent for Probe {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        RelativeComponentBounds::single_port_from_bitsize(self.bitsize.get(), self.orientation)
+        RelativeComponentBounds::single_port(2, 2, self.orientation)
     }
 }
 

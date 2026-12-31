@@ -1,4 +1,5 @@
 import type {
+    Bounds,
     CircuitView,
     ComponentProps,
     ComponentView,
@@ -7,6 +8,7 @@ import type {
     PortView,
     WireView,
 } from "circuitsim-wasm";
+import { add, keepOnCanvas, sub } from "./geometry";
 
 type Signal = Pick<PortView | WireView, "value" | "issue">;
 
@@ -88,6 +90,27 @@ export function bitCells(count: number, componentWidth: number) {
         width,
         height: 2,
     }));
+}
+
+/**
+ * The bounds a component is displayed with.
+ *
+ * Probes take up the same space in the backend for any value, so this fits them to their value.
+ */
+export function displayBounds({ spec, bounds, ports }: ComponentView): Bounds {
+    if (spec.props.type !== "Probe") return bounds;
+
+    const [{ position, value }] = ports;
+    const width = Math.min(Math.max(value.length, 2), 8);
+    const height = Math.max(Math.ceil(value.length / 8), 1) * 2;
+    const port = {
+        North: { x: Math.floor(width / 2), y: 0 },
+        East: { x: width, y: height / 2 },
+        South: { x: Math.floor(width / 2), y: height },
+        West: { x: 0, y: height / 2 },
+    }[spec.props.orientation];
+    const min = keepOnCanvas(sub(position, port), { x: 0, y: 0 });
+    return { min, max: add(min, { x: width, y: height }) };
 }
 
 /** Whether a component displays its label as its content instead of next to it. */

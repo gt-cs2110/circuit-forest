@@ -12,6 +12,7 @@
     import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP, LINE_HEIGHT } from "@/lib/consts";
     import {
         bitCells,
+        displayBounds,
         isLabelInside,
         issueLabels,
         junctions,
@@ -249,8 +250,10 @@
                 // Ignore clicks which moved slightly
                 const size = sub(area.max, area.min);
                 if (Math.max(size.x, size.y) * cell < DRAG_THRESHOLD) break;
-                for (const { id, bounds } of editor.view.components) {
-                    if (intersects(area, bounds)) editor.viewport.components.add(id);
+                for (const component of editor.view.components) {
+                    if (intersects(area, displayBounds(component))) {
+                        editor.viewport.components.add(component.id);
+                    }
                 }
                 for (const { segment } of editor.view.wires) {
                     if (intersects(area, boundsOf(segment.start, segment.end))) {
@@ -371,7 +374,9 @@
     </text>
 {/snippet}
 
-{#snippet body({ id, spec, bounds, ports }: ComponentView)}
+{#snippet body(component: ComponentView)}
+    {const { id, spec, ports } = $derived(component)}
+    {const bounds = $derived(displayBounds(component))}
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
         <ComponentShape
             props={spec.props}
@@ -434,7 +439,8 @@
             transform="translate({offset.x + cell / 2} {offset.y + cell / 2}) scale({scale})"
         >
             {#each editor.view.components as component (component.id)}
-                {const { id, bounds } = $derived(component)}
+                {const { id } = $derived(component)}
+                {const bounds = $derived(displayBounds(component))}
                 {const bits = $derived(toggleableBits(component).length)}
                 <g
                     data-component={id}
@@ -466,7 +472,8 @@
             {/each}
 
             {#each editor.view.components as component (component.id)}
-                {const { id, bounds } = $derived(component)}
+                {const { id } = $derived(component)}
+                {const bounds = $derived(displayBounds(component))}
                 {const selected = $derived(editor.viewport.components.has(id))}
                 {const moved = $derived(selected ? delta : null)}
                 <g
