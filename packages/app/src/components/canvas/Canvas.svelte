@@ -9,7 +9,7 @@
         type Segment,
     } from "circuitsim-wasm";
     import { onMount } from "svelte";
-    import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP } from "@/lib/consts";
+    import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP, LINE_HEIGHT } from "@/lib/consts";
     import { isLabelInside, junctions, valueColor } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
@@ -26,6 +26,7 @@
     } from "@/lib/geometry";
     import { onMenu } from "@/lib/menu";
     import { zoomBy, zoomScale, zoomTo } from "@/lib/zoom";
+    import LiveTextarea from "../fields/LiveTextarea.svelte";
     import ComponentShape from "./ComponentShape.svelte";
 
     /** What the pointer is currently doing. All positions are in grid units except for `pan`. */
@@ -48,6 +49,15 @@
     /** Position in pixels */
     let pointer = $state.raw<Point | null>(null);
     let hovered = $state.raw<{ port: Point } | { wire: WireId } | null>(null);
+
+    let editingId = $state.raw<ComponentId | null>(null);
+    /** The text component being edited on the canvas. */
+    const editing = $derived.by(() => {
+        const component = editor.view.components.find((c) => c.id === editingId);
+        if (component?.spec.props.type !== "Text") return null;
+        const { spec, bounds } = component;
+        return { label: spec.label, alignment: component.spec.props.alignment, bounds };
+    });
 
     const scale = $derived(zoomScale(editor.zoomLevel));
     const cell = $derived(GRID_SIZE * scale);
@@ -107,6 +117,7 @@
 
     function handlePointerDownCapture(e: PointerEvent) {
         pointer = toPixels(e);
+        if (e.target instanceof HTMLTextAreaElement) return;
         // commit any text being edited before the selection changes. sneaky bug
         commitFocused();
 
@@ -164,6 +175,19 @@
         if (!wires.has(id)) startWire(e, { wire: id });
         else if (isAdditive(e)) wires.delete(id);
         else startMove(e);
+    }
+
+    function handleDoubleClick(e: MouseEvent) {
+        // The target is always the container since gestures capture the pointer
+        const id = document
+            .elementFromPoint(e.clientX, e.clientY)
+            ?.closest<SVGElement>("[data-component]")?.dataset.component;
+        const component = editor.view.components.find((c) => c.id === id);
+        if (component?.spec.props.type !== "Text") return;
+
+        editor.viewport.clearSelection();
+        editor.viewport.components.add(component.id);
+        editingId = component.id;
     }
 
     function handlePointerMove(e: PointerEvent) {
@@ -322,9 +346,15 @@
     </text>
 {/snippet}
 
-{#snippet body({ spec, bounds, ports }: ComponentView)}
+{#snippet body({ id, spec, bounds, ports }: ComponentView)}
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
-        <ComponentShape props={spec.props} label={spec.label} {bounds} value={ports[0]?.value} />
+        <ComponentShape
+            props={spec.props}
+            label={spec.label}
+            {bounds}
+            value={ports[0]?.value}
+            editing={id === editingId}
+        />
     </g>
     {#if spec.label && !isLabelInside(spec.props)}
         {@render label(spec.label, spec.labelLocation, bounds)}
@@ -348,6 +378,7 @@
     onpointerup={handlePointerUp}
     onpointercancel={() => (gesture = null)}
     onpointerleave={() => (pointer = null)}
+    ondblclick={handleDoubleClick}
     onwheel={handleWheel}
 >
     <svg class="pointer-events-none absolute inset-0 size-full">
@@ -548,4 +579,37 @@
             </g>
         </g>
     </svg>
+
+    {#if editing}
+        {const { label, alignment, bounds } = $derived(editing)}
+        {const height = $derived(bounds.max.y - bounds.min.y)}
+        {const lines = $derived(label.split("\n").length)}
+        <!-- The text itself is in the svg so only the caret and selection are visible -->
+        <LiveTextarea
+            aria-label="Edit text"
+            value={label}
+            oncommit={(label) => editor.updateSelected((s) => ({ ...s, label }))}
+            spellcheck={false}
+            class="absolute resize-none overflow-hidden font-mono whitespace-pre text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-transparent"
+            style="
+                left: {offset.x + (bounds.min.x + 0.5) * cell}px;
+                top: {offset.y + (bounds.min.y + 0.5) * cell}px;
+                width: {(bounds.max.x - bounds.min.x) * cell}px;
+                height: {height * cell}px;
+                padding-top: {((height - lines * LINE_HEIGHT) / 2) * cell}px;
+                font-size: {12 * scale}px;
+                line-height: {LINE_HEIGHT * cell}px;
+                text-align: {alignment.toLowerCase()};
+            "
+            onpointerdown={(e) => e.stopPropagation()}
+            onkeydown={(e) => {
+                if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
+            }}
+            onblur={() => (editingId = null)}
+            {@attach (field) => {
+                field.focus();
+                field.setSelectionRange(0, field.value.length);
+            }}
+        />
+    {/if}
 </div>

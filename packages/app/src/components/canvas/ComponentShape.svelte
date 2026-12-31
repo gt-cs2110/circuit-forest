@@ -10,12 +10,15 @@
         label = "",
         bounds,
         value = "",
+        editing = false,
     }: {
         props: ComponentProps;
         label?: string;
         bounds: Bounds;
         /** value of a probe or pin */
         value?: string;
+        /** whether text is being edited, which hides the placeholder */
+        editing?: boolean;
     } = $props();
 
     const degrees: Record<Orientation, number> = { East: 0, South: 90, West: 180, North: 270 };
@@ -159,7 +162,7 @@
         />
     {:else if props.type === "Text"}
         <g stroke="none" class="pointer-events-none fill-foreground font-mono text-xs select-none">
-            {#if label}
+            {#if editing || label}
                 {const { x, anchor } = $derived(alignments[props.alignment])}
                 {const lines = $derived(label.split("\n"))}
                 {#each lines as line, i (i)}
@@ -177,7 +180,7 @@
                     x={w / 2}
                     y={h / 2}
                     text-anchor="middle"
-                    class="translate-y-[0.5cap] font-serif text-xl font-bold"
+                    class="translate-y-[0.5cap] font-serif text-lg font-bold"
                 >
                     T
                 </text>
