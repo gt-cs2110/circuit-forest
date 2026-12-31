@@ -846,6 +846,29 @@ mod tests {
         }
     }
 
+    #[cfg(feature="serde")]
+    #[test]
+    fn copy_across_middle_reprs() {
+        let mut repr = MiddleRepr::new();
+        let key = repr.add_circuit("main");
+        let wire = Wire::from_endpoints((10, 10), (15, 10)).unwrap();
+        let keys = repr.circuit(key)
+            .batch_add([tunnel("A", (10, 10)), tunnel("B", (15, 20))], [wire])
+            .unwrap();
+
+        let text = repr.copy_items(key, &keys[1..], &[wire]).unwrap().to_sim().unwrap();
+        let file = serialize::CircuitFile::from_sim(&text).unwrap();
+
+        let mut other = MiddleRepr::new();
+        let key = other.add_circuit("other");
+        let (components, wires) = other.read_items(&file).unwrap();
+        assert_eq!(wires, [wire]);
+        let keys = other.circuit(key).batch_add(components, wires).unwrap();
+        let circuit = other.circuit(key);
+        let copy = circuit.get_component(keys[0]).unwrap();
+        assert_eq!((keys.len(), copy.label.as_str(), copy.origin), (1, "B", (15, 20)));
+    }
+
     #[test]
     fn middle_repr_identical_tunnels() {
         let mut repr = MiddleRepr::new();
