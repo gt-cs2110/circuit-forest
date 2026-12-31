@@ -5,12 +5,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::fs;
 
-use serde::de::IntoDeserializer;
 use serde::{Deserialize, Serialize, Serializer};
 use strum::IntoDiscriminant;
 use thiserror::Error;
 
-use crate::middle_end::{ReprEditErr, Wire};
+use crate::engine::CircuitKey;
+use crate::middle_end::{AddComponentArgs, ComponentKey, ComponentProps, ReprEditErr, Wire};
 use crate::middle_end::func::{Orientation, PComDeserCtx, PhysicalComponentEnum, PhysicalComponentKind};
 
 /// An error which can occur when serializing or deserializing a `.sim` file.
@@ -148,40 +148,14 @@ impl Serialize for super::MiddleRepr {
             .serialize(serializer)
     }
 }
-impl super::MiddleRepr {
-    /// Converts all circuits into their serialized version.
-    pub fn to_circuit_file(&self) -> Result<CircuitFile, SerdeError> {
+impl CircuitFile {
+    fn new(circuits: Vec<CircuitInfo>) -> Self {
         let version = format!("foret-{}", {
             option_env!("CARGO_PKG_VERSION")
                 .unwrap_or("unknown")
         });
-        
-        let circuits = self.order.iter()
-            .map(|&ck| &self.physical[ck])
-            .map(|area| Ok(CircuitInfo {
-                name: area.name.to_string(),
-                components: {
-                    area.components.values()
-                        .map(|props| {
-                            let (x, y) = props.origin;
-                            Ok(ComponentInfo {
-                                name: props.inner.discriminant(),
-                                x, y,
-                                properties: ComponentPropertiesInfo {
-                                    label: props.label.to_string(),
-                                    label_location: props.label_location,
-                                    inner: props.inner.serialize_with_ctx(self, serde_json::value::Serializer)?,
-                                },
-                            })
-                        })
-                        .collect::<Result<_, _>>()
-                        .map_err(SerdeError::Serialize)?
-                },
-                wires: area.wires.wires().collect()
-            }))
-            .collect::<Result<_, SerdeError>>()?;
 
-        Ok(CircuitFile {
+        Self {
             version,
             // TODO: these fields aren't currently tracked anywhere
             global_bitsize: 1,
@@ -190,6 +164,99 @@ impl super::MiddleRepr {
             circuits,
             // TODO: compute these
             revision_signatures: vec![],
+        }
+    }
+}
+impl super::MiddleRepr {
+    /// Converts all circuits into their serialized version.
+    pub fn to_circuit_file(&self) -> Result<CircuitFile, SerdeError> {
+        let circuits = self.order.iter()
+            .map(|&ck| &self.physical[ck])
+            .map(|area| Ok(CircuitInfo {
+                name: area.name.to_string(),
+                components: area.components.values()
+                    .map(|props| self.serialize_component(props))
+                    .collect::<Result<_, _>>()?,
+                wires: area.wires.wires().collect()
+            }))
+            .collect::<Result<_, SerdeError>>()?;
+
+        Ok(CircuitFile::new(circuits))
+    }
+
+    /// Converts some of the components and wires in a circuit into a file with only those items.
+    ///
+    /// These can be added to any circuit with [`MiddleRepr::read_items`] and [`MiddleCircuit::batch_add`].
+    ///
+    /// [`MiddleRepr::read_items`]: super::MiddleRepr::read_items
+    /// [`MiddleCircuit::batch_add`]: super::MiddleCircuit::batch_add
+    pub fn copy_items(&self, circuit: CircuitKey, components: &[ComponentKey], wires: &[Wire]) -> Result<CircuitFile, SerdeError> {
+        let area = self.physical.get(circuit)
+            .ok_or(ReprEditErr::CircuitDoesNotExist)?;
+        let components = components.iter()
+            .map(|&k| {
+                let props = area.components.get(k)
+                    .ok_or(ReprEditErr::ComponentDoesNotExist)?;
+                self.serialize_component(props)
+            })
+            .collect::<Result<_, _>>()?;
+
+        Ok(CircuitFile::new(vec![CircuitInfo {
+            name: area.name.to_string(),
+            components,
+            wires: wires.to_vec(),
+        }]))
+    }
+
+    fn serialize_component(&self, props: &ComponentProps) -> Result<ComponentInfo, SerdeError> {
+        let (x, y) = props.origin;
+        Ok(ComponentInfo {
+            name: props.inner.discriminant(),
+            x, y,
+            properties: ComponentPropertiesInfo {
+                label: props.label.to_string(),
+                label_location: props.label_location,
+                inner: props.inner.serialize_with_ctx(self, serde_json::value::Serializer)
+                    .map_err(SerdeError::Serialize)?,
+            },
+        })
+    }
+
+    /// Reads the items in a file created by [`MiddleRepr::copy_items`], which may be from a different representation.
+    ///
+    /// Subcircuits refer to the circuit with the same name in this representation.
+    ///
+    /// [`MiddleRepr::copy_items`]: super::MiddleRepr::copy_items
+    pub fn read_items<'a>(&self, file: &'a CircuitFile) -> Result<(Vec<AddComponentArgs<'a>>, Vec<Wire>), SerdeError> {
+        let Some(circuit) = file.circuits.first() else { return Ok(Default::default()) };
+        let circuit_map = self.circuits()
+            .map(|(key, name)| (name.to_string(), key))
+            .collect();
+        Ok((circuit.component_args(&circuit_map)?, circuit.wires.clone()))
+    }
+}
+impl CircuitInfo {
+    fn component_args(&self, circuit_map: &HashMap<String, CircuitKey>) -> Result<Vec<AddComponentArgs<'_>>, SerdeError> {
+        self.components.iter()
+            .map(|c| c.to_args(circuit_map))
+            .collect()
+    }
+}
+impl ComponentInfo {
+    fn to_args(&self, circuit_map: &HashMap<String, CircuitKey>) -> Result<AddComponentArgs<'_>, SerdeError> {
+        let ComponentInfo { name: kind, x, y, properties } = self;
+        let ComponentPropertiesInfo { label, label_location, inner } = properties;
+
+        let inner = PhysicalComponentEnum::deserialize_with_ctx(
+            PComDeserCtx { kind: *kind, circuit_map },
+            inner
+        ).map_err(SerdeError::Deserialize)?;
+
+        Ok(AddComponentArgs {
+            inner,
+            label,
+            label_location: *label_location,
+            origin: (*x, *y)
         })
     }
 }
@@ -209,29 +276,9 @@ impl TryFrom<CircuitFile> for super::MiddleRepr {
             }
         }
         
-        for CircuitInfo { name, components, wires } in value.circuits {
-            let mut circuit = repr.circuit(circuit_map[&name]);
-
-            for c in components {
-                let ComponentInfo { name: kind, x, y, properties } = c;
-                let ComponentPropertiesInfo { label, label_location, inner } = properties;
-                
-                let inner = PhysicalComponentEnum::deserialize_with_ctx(
-                    PComDeserCtx { kind, circuit_map: &circuit_map },
-                    inner.into_deserializer()
-                ).map_err(SerdeError::Deserialize)?;
-                
-                circuit.add_component(super::AddComponentArgs {
-                    inner,
-                    label: &label,
-                    label_location,
-                    origin: (x, y)
-                })?;
-            }
-
-            wires.into_iter().for_each(|w| {
-                circuit.add_wire(w);
-            });
+        for c in &value.circuits {
+            repr.circuit(circuit_map[&c.name])
+                .batch_add(c.component_args(&circuit_map)?, c.wires.iter().copied())?;
         }
         Ok(repr)
     }

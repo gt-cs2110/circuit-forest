@@ -163,6 +163,16 @@ pub struct ComponentSpec {
     pub label_location: Orientation,
     pub props: ComponentProps,
 }
+impl From<AddComponentArgs<'_>> for ComponentSpec {
+    fn from(args: AddComponentArgs<'_>) -> Self {
+        Self {
+            origin: args.origin.into(),
+            label: args.label.to_string(),
+            label_location: args.label_location,
+            props: args.inner.into(),
+        }
+    }
+}
 impl<'a> TryFrom<&'a ComponentSpec> for AddComponentArgs<'a> {
     type Error = Error;
 
@@ -195,6 +205,13 @@ impl Items {
             self.wires.into_iter().map(TryFrom::try_from).collect::<Result<_, _>>()?,
         ))
     }
+}
+
+/// Components and wires which aren't in a circuit yet.
+#[derive(Serialize, Deserialize, Tsify)]
+pub struct NewItems {
+    pub components: Vec<ComponentSpec>,
+    pub wires: Vec<Segment>,
 }
 
 /// The physical shape of a component, relative to its origin.

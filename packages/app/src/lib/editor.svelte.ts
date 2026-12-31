@@ -13,6 +13,7 @@ import {
     type Items,
     type MeshId,
     type Meshes,
+    type NewItems,
     type Orientation,
     type Point,
     type Segment,
@@ -70,8 +71,8 @@ class Editor {
     meshes = $state.raw<Meshes>(new Map());
     viewport = $state.raw(new Viewport());
 
-    /** The component being placed. */
-    placing = $state.raw<ComponentProps | null>(null);
+    /** The components and wires being placed, either from the palette or by pasting. */
+    placing = $state.raw<NewItems | null>(null);
     defaultBitsize = $state(1);
     zoomLevel = $state(0);
     canvasSize = $state.deep({ width: 0, height: 0 });
@@ -110,7 +111,11 @@ class Editor {
      *
      * Probes take up the same space in the backend for any value, so this fits them to their value.
      */
-    displayBounds({ spec: { props }, bounds, ports }: ComponentView): Bounds {
+    displayBounds({
+        spec: { props },
+        bounds,
+        ports,
+    }: Pick<ComponentView, "spec" | "bounds" | "ports">): Bounds {
         if (props.type !== "Probe") return bounds;
         const [port] = ports;
         return probeBounds(port.position, props.orientation, this.signalOf(port).value);
@@ -190,21 +195,50 @@ class Editor {
         return { components: [...this.viewport.components], wires: this.selectedWires };
     }
 
-    place(origin: Point) {
-        const props = this.placing;
-        if (!props) return;
+    /** Adds what's being placed, moved by an offset, and selects it. */
+    place(offset: Point) {
+        const { placing } = this;
+        if (!placing) return;
 
+        const wires = placing.wires.map(({ start, end }) => ({
+            start: add(start, offset),
+            end: add(end, offset),
+        }));
         this.#edit(() => {
-            const id = this.#project.addComponent(this.circuit.id, {
-                origin,
-                label: "",
-                labelLocation: "North",
-                props,
+            const ids = this.#project.addItems(this.circuit.id, {
+                components: placing.components.map((c) => ({
+                    ...c,
+                    origin: add(c.origin, offset),
+                })),
+                wires,
             });
             this.viewport.clearSelection();
-            this.viewport.components.add(id);
+            for (const id of ids) this.viewport.components.add(id);
+            for (const wire of wires) this.viewport.wires.add(wireId(wire));
             this.placing = null;
         });
+    }
+    /** Converts the selection to text, or returns null if nothing is selected. */
+    copySelected() {
+        const items = this.#selected;
+        if (items.components.length + items.wires.length === 0) return null;
+        try {
+            return this.#project.copyItems(this.circuit.id, items);
+        } catch (e) {
+            this.showError(e);
+            return null;
+        }
+    }
+    /** Starts placing copied items. */
+    paste(text: string) {
+        // Ignore text which was copied from somewhere else
+        if (!text.trimStart().startsWith("{")) return;
+        try {
+            const items = this.#project.parseItems(text);
+            if (items.components.length + items.wires.length > 0) this.placing = items;
+        } catch (e) {
+            this.showError(e);
+        }
     }
     addWires(wires: Segment[]) {
         if (wires.length > 0) {
@@ -259,40 +293,46 @@ class Editor {
         return this.updateSelected((spec) => ({ ...spec, props: update(spec.props) }));
     }
 
-    // While placing a component, these only affect that component and not the selection.
-    orient(orientation: Orientation) {
+    /** Updates the props of what's being placed, or of the selection if nothing is. */
+    #updateActiveProps(update: (props: ComponentProps) => ComponentProps) {
         const { placing } = this;
         if (placing) {
-            if ("orientation" in placing) this.placing = { ...placing, orientation };
+            const components = placing.components.map((c) => ({ ...c, props: update(c.props) }));
+            this.placing = { ...placing, components };
         } else if (this.selectedComponents.length > 0) {
-            this.updateSelectedProps((p) => ("orientation" in p ? { ...p, orientation } : p));
+            this.updateSelectedProps(update);
         }
     }
+    orient(orientation: Orientation) {
+        this.#updateActiveProps((p) => ("orientation" in p ? { ...p, orientation } : p));
+    }
     flip() {
-        const { placing } = this;
-        if (placing) {
-            if ("handedness" in placing) {
-                this.placing = { ...placing, handedness: opposite[placing.handedness] };
-            }
-            return;
-        }
-        const first = this.selectedComponents
-            .map((c) => c.spec.props)
-            .find((p) => "handedness" in p);
+        const components = this.placing?.components ?? this.selectedComponents.map((c) => c.spec);
+        const first = components.map((c) => c.props).find((p) => "handedness" in p);
         if (!first) return;
         const handedness = opposite[first.handedness];
-        this.updateSelectedProps((p) => ("handedness" in p ? { ...p, handedness } : p));
+        this.#updateActiveProps((p) => ("handedness" in p ? { ...p, handedness } : p));
     }
 
     /** Starts placing a component, or stops if it is already being placed. */
     togglePlacing(props: ComponentProps) {
-        this.placing = this.isPlacing(props) ? null : withBitsize(props, this.defaultBitsize);
+        if (this.isPlacing(props)) {
+            this.placing = null;
+            return;
+        }
+        const component: ComponentSpec = {
+            origin: { x: 0, y: 0 },
+            label: "",
+            labelLocation: "North",
+            props: withBitsize(props, this.defaultBitsize),
+        };
+        this.placing = { components: [component], wires: [] };
     }
     isPlacing(props: ComponentProps) {
-        if (props.type === "Gate" && this.placing?.type === "Gate") {
-            return props.kind === this.placing.kind;
-        }
-        return props.type === this.placing?.type;
+        if (this.placing?.components.length !== 1 || this.placing.wires.length > 0) return false;
+        const placing = this.placing.components[0].props;
+        if (props.type === "Gate" && placing.type === "Gate") return props.kind === placing.kind;
+        return props.type === placing.type;
     }
 
     // FILES

@@ -12,7 +12,7 @@ use circuitsim_engine::engine::{CircuitKey, FunctionPort, ValueKey};
 use circuitsim_engine::middle_end::func::PhysicalComponentKind;
 use circuitsim_engine::middle_end::serialize::{CircuitFile, SerdeError};
 use circuitsim_engine::middle_end::wire::Wire;
-use circuitsim_engine::middle_end::{AddComponentArgs, MiddleCircuit, MiddleRepr, ReprEditErr};
+use circuitsim_engine::middle_end::{MiddleCircuit, MiddleRepr, ReprEditErr};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
@@ -69,6 +69,18 @@ fn start() {
     console_error_panic_hook::set_once();
 }
 
+fn parse_file(text: &str) -> Result<CircuitFile> {
+    let file = CircuitFile::from_sim(text)?;
+    // Placing these panics until their `init_bounds` is implemented.
+    for component in file.circuits.iter().flat_map(|c| &c.components) {
+        match component.name {
+            PhysicalComponentKind::Subcircuit => return Err(Error::UnsupportedComponent("Subcircuit")),
+            _ => {}
+        }
+    }
+    Ok(file)
+}
+
 /// A set of circuits, which is saved as one file.
 #[wasm_bindgen]
 #[derive(Default)]
@@ -86,14 +98,7 @@ impl Project {
 
     #[wasm_bindgen(js_name = fromSim)]
     pub fn from_sim(text: &str) -> Result<Self> {
-        let file = CircuitFile::from_sim(text)?;
-        // Placing these panics until their `init_bounds` is implemented.
-        for component in file.circuits.iter().flat_map(|c| &c.components) {
-            match component.name {
-                PhysicalComponentKind::Subcircuit => return Err(Error::UnsupportedComponent("Subcircuit")),
-                _ => {}
-            }
-        }
+        let file = parse_file(text)?;
         Ok(Self { repr: file.try_into()? })
     }
 
@@ -210,11 +215,38 @@ impl Project {
         Ok(Meshes(meshes).into_ts()?)
     }
 
-    #[wasm_bindgen(js_name = addComponent)]
-    pub fn add_component(&mut self, circuit: Ts<CircuitId>, spec: Ts<ComponentSpec>) -> Result<Ts<ComponentId>> {
-        let spec = spec.to_rust()?;
-        let args = AddComponentArgs::try_from(&spec)?;
-        Ok(ComponentId::from(self.circuit(circuit)?.add_component(args)?).into_ts()?)
+    /// Adds all of the items, or none of them if this throws. Returns the IDs of the components.
+    #[wasm_bindgen(js_name = addItems)]
+    pub fn add_items(&mut self, circuit: Ts<CircuitId>, items: Ts<NewItems>) -> Result<Vec<Ts<ComponentId>>> {
+        let NewItems { components, wires } = items.to_rust()?;
+        let components = components.iter()
+            .map(TryFrom::try_from)
+            .collect::<Result<Vec<_>>>()?;
+        let wires = wires.into_iter()
+            .map(TryFrom::try_from)
+            .collect::<Result<Vec<_>>>()?;
+        self.circuit(circuit)?.batch_add(components, wires)?
+            .into_iter()
+            .map(|key| Ok(ComponentId::from(key).into_ts()?))
+            .collect()
+    }
+
+    /// Converts items to text which can be read with `parseItems`.
+    #[wasm_bindgen(js_name = copyItems)]
+    pub fn copy_items(&self, circuit: Ts<CircuitId>, items: Ts<Items>) -> Result<String> {
+        let (components, wires) = items.to_rust()?.into_keys()?;
+        Ok(self.repr.copy_items(Self::key(circuit)?, &components, &wires)?.to_sim()?)
+    }
+
+    /// Reads items which may have been copied from a different project.
+    #[wasm_bindgen(js_name = parseItems)]
+    pub fn parse_items(&self, text: &str) -> Result<Ts<NewItems>> {
+        let file = parse_file(text)?;
+        let (components, wires) = self.repr.read_items(&file)?;
+        Ok(NewItems {
+            components: components.into_iter().map(Into::into).collect(),
+            wires: wires.into_iter().map(Into::into).collect(),
+        }.into_ts()?)
     }
 
     /// Adds wires, returning whether anything changed.

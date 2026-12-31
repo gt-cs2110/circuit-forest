@@ -448,6 +448,31 @@ impl MiddleCircuit<'_> {
         wires.remove_wire(w, &mut finalizer)
     }
 
+    /// Adds all the specified components and wires, canceling if any of the components can't be added.
+    ///
+    /// This returns the keys of the components in the same order.
+    pub fn batch_add<'a>(
+        &mut self,
+        components: impl IntoIterator<Item = AddComponentArgs<'a>>,
+        wires: impl IntoIterator<Item = Wire>,
+    ) -> Result<Vec<ComponentKey>, ReprEditErr> {
+        let components = components.into_iter()
+            .map(|args| self.construct_component(args))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        for w in wires {
+            self.add_wire(w);
+        }
+        let keys = components.into_iter()
+            .map(|props| {
+                let key = circ!(self.physical).components.insert(props);
+                self.add_component_ports(key);
+                key
+            })
+            .collect();
+        Ok(keys)
+    }
+
     /// Removes all the specified components and wires,
     /// canceling if any of the components do not exist.
     pub fn batch_remove(&mut self, components: &[ComponentKey], wires: &[Wire]) -> Result<(), ReprEditErr> {
@@ -814,6 +839,29 @@ mod tests {
             label_location: Orientation::East,
             origin,
         }
+    }
+
+    #[cfg(feature="serde")]
+    #[test]
+    fn copy_across_middle_reprs() {
+        let mut repr = MiddleRepr::new();
+        let key = repr.add_circuit("main");
+        let wire = Wire::from_endpoints((10, 10), (15, 10)).unwrap();
+        let keys = repr.circuit(key)
+            .batch_add([tunnel("A", (10, 10)), tunnel("B", (15, 20))], [wire])
+            .unwrap();
+
+        let text = repr.copy_items(key, &keys[1..], &[wire]).unwrap().to_sim().unwrap();
+        let file = serialize::CircuitFile::from_sim(&text).unwrap();
+
+        let mut other = MiddleRepr::new();
+        let key = other.add_circuit("other");
+        let (components, wires) = other.read_items(&file).unwrap();
+        assert_eq!(wires, [wire]);
+        let keys = other.circuit(key).batch_add(components, wires).unwrap();
+        let circuit = other.circuit(key);
+        let copy = circuit.get_component(keys[0]).unwrap();
+        assert_eq!((keys.len(), copy.label.as_str(), copy.origin), (1, "B", (15, 20)));
     }
 
     #[test]
