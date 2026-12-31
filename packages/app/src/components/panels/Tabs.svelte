@@ -101,7 +101,7 @@
                 <button
                     type="button"
                     aria-current={current}
-                    class="h-full cursor-pointer px-6"
+                    class="h-full cursor-pointer px-6 -outline-offset-1"
                     onclick={() => editor.show(circuit.id)}
                     onpointerdown={(e) => handlePointerDown(e, circuit.id, i)}
                     onpointermove={handlePointerMove}
@@ -127,7 +127,7 @@
         type="button"
         aria-label="New circuit"
         title="New circuit"
-        class="cursor-pointer border-l px-2.5 text-foreground-muted hover:bg-panel-light"
+        class="cursor-pointer border-l px-2.5 text-foreground-muted -outline-offset-1 hover:bg-panel-light"
         onclick={() => editor.addCircuit()}
     >
         <Plus size={16} />

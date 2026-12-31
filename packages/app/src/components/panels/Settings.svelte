@@ -42,7 +42,7 @@
                 {#each themeOptions as [theme, name] (theme)}
                     <label
                         class={[
-                            "mt-1 block cursor-pointer border p-1 focus-within:outline",
+                            "mt-1 block cursor-pointer border p-1",
                             theme === settings.theme
                                 ? "border-primary bg-primary/10"
                                 : "bg-panel-light hover:border-primary",

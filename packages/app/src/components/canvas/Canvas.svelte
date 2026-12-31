@@ -312,10 +312,10 @@
             }
             return;
         }
+        const inputType = e.target instanceof HTMLInputElement ? e.target.type : null;
         const typing =
             e.target instanceof HTMLTextAreaElement ||
-            (e.target instanceof HTMLInputElement &&
-                !["range", "checkbox"].includes(e.target.type));
+            (inputType !== null && !["range", "checkbox", "radio"].includes(inputType));
         if (e.altKey || e.defaultPrevented || typing) return;
 
         if (e.key === "Escape") {
@@ -327,6 +327,7 @@
         } else if (e.key === "Backspace" || e.key === "Delete") {
             if (!editor.placing) editor.removeSelected();
         } else if (e.key in arrows) {
+            if (inputType === "radio") return;
             e.preventDefault();
             editor.orient(arrows[e.key]);
         } else if (e.key.toLowerCase() === "h") {
