@@ -320,8 +320,8 @@ impl WireSet {
     /// This function may add additional wires (e.g., if a connection would result in an intersection)
     /// or subsume wires which already exist (e.g., to extend a wire).
     /// 
-    /// If this function returns None, the wire could not be added.
-    /// Otherwise, this function returns the value key of the new wire.
+    /// This returns `true` if the wire was added,
+    ///     or `false` if it was already covered by existing wires.
     pub fn add_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
         let [p, q] = w.endpoints();
 
@@ -362,8 +362,8 @@ impl WireSet {
     /// 
     /// This function may create keys, requiring a [`ValueFinalizer`] to handle those cases.
     ///
-    /// If addition was not possible (e.g., if edge already exists or if port already exists as a node),
-    /// this returns None. Otherwise, this returns the value key of the new port.
+    /// This returns `true` if the port was added,
+    ///     or `false` if it was already connected to this coordinate.
     pub fn add_port(&mut self, c: Coord, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> bool {
         let port = (key, index).into();
         let succ = !self.graph.contains_edge(c.into(), port);
@@ -381,8 +381,8 @@ impl WireSet {
     /// This function may create or join value keys,
     /// requiring a [`ValueFinalizer`] to handle those cases.
     /// 
-    /// If addition was not possible (e.g., if edge already exists),
-    /// this returns None. Otherwise, this returns the value key of the tunnel.
+    /// This returns `true` if the tunnel was added,
+    ///     or `false` if addition was not possible (e.g., if edge already exists).
     pub fn add_tunnel(&mut self, c: Coord, key: ComponentKey, tunnel: TunnelSymbol, vf: &mut impl ValueFinalizer) -> bool {
         self.add_port(c, key, 0, vf) && self.graph.add_edge((key, 0).into(), tunnel.into(), vf)
     }
@@ -392,8 +392,8 @@ impl WireSet {
     /// Note that this function only removes wires that are directly connected by joints
     /// in the circuit.
     /// 
-    /// If this function returns None, the wire does not exist & could not be removed.
-    /// Otherwise, this function returns data needed to split a [`ValueKey`] (if applicable).
+    /// This returns `true` if the wire was removed,
+    ///     or `false` if there was no wire to remove.
     #[must_use]
     pub fn remove_wire(&mut self, w: Wire, vf: &mut impl ValueFinalizer) -> bool {
         let [p, q] = w.endpoints();
@@ -422,9 +422,8 @@ impl WireSet {
 
     /// Removes a port from the graph.
     /// 
-    /// If this function returns `None`, then the port doesn't exist on the graph.
-    /// If this function returns `Some(_)`, it returns a `RemoveWireResult`,
-    ///     which may include a key to delete.
+    /// This returns `true` if the port was removed,
+    ///     or `false` if it doesn't exist on the graph.
     #[must_use]
     pub fn remove_port(&mut self, key: ComponentKey, index: usize, vf: &mut impl ValueFinalizer) -> bool {
         let port = (key, index).into();
