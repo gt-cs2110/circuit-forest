@@ -369,167 +369,181 @@
         <rect width="100%" height="100%" fill="url(#grid)" />
     </svg>
 
-    <svg
-        class="absolute origin-top-left overflow-visible"
-        style:transform="translate({offset.x + cell / 2}px, {offset.y + cell / 2}px) scale({scale})"
-    >
-        {#each editor.view.components as component (component.id)}
-            {const { id, bounds } = $derived(component)}
-            <g
-                data-component={id}
-                class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
-                onpointerdown={(e) => handleComponentDown(e, id)}
-            >
-                <!-- rectangular hitbox -->
-                <rect
-                    x={bounds.min.x * GRID_SIZE}
-                    y={bounds.min.y * GRID_SIZE}
-                    width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
-                    height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
-                    fill="transparent"
-                />
-                {@render body(component)}
-            </g>
-        {/each}
-
-        {#each editor.view.components as component (component.id)}
-            {const { id, bounds } = $derived(component)}
-            {const selected = $derived(editor.viewport.components.has(id))}
-            {const moved = $derived(selected ? delta : null)}
-            <g
-                transform={
-                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
-                }
-            >
-                {#if moved}{@render body(component)}{/if}
-                {#if selected}
+    <svg class="pointer-events-none absolute inset-0 size-full">
+        <!-- WebKit blurs SVGs scaled with CSS, so we scale the contents instead. -->
+        <g
+            class="pointer-events-auto"
+            transform="translate({offset.x + cell / 2} {offset.y + cell / 2}) scale({scale})"
+        >
+            {#each editor.view.components as component (component.id)}
+                {const { id, bounds } = $derived(component)}
+                <g
+                    data-component={id}
+                    class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
+                    onpointerdown={(e) => handleComponentDown(e, id)}
+                >
+                    <!-- rectangular hitbox -->
                     <rect
                         x={bounds.min.x * GRID_SIZE}
                         y={bounds.min.y * GRID_SIZE}
                         width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
                         height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
-                        fill="none"
-                        stroke="var(--color-primary)"
-                        stroke-width="2"
-                        class="pointer-events-none"
+                        fill="transparent"
                     />
-                {/if}
-            </g>
-        {/each}
+                    {@render body(component)}
+                </g>
+            {/each}
 
-        <!-- Ports are above every component so that neighboring components don't cover them. -->
-        {#each editor.view.components as { id, ports } (id)}
-            {const moved = $derived(editor.viewport.components.has(id) ? delta : null)}
-            <g
-                transform={
-                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
+            {#each editor.view.components as component (component.id)}
+                {const { id, bounds } = $derived(component)}
+                {const selected = $derived(editor.viewport.components.has(id))}
+                {const moved = $derived(selected ? delta : null)}
+                <g
+                    transform={
+                        moved
+                            ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
+                            : undefined
+                    }
+                >
+                    {#if moved}{@render body(component)}{/if}
+                    {#if selected}
+                        <rect
+                            x={bounds.min.x * GRID_SIZE}
+                            y={bounds.min.y * GRID_SIZE}
+                            width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
+                            height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
+                            fill="none"
+                            stroke="var(--color-primary)"
+                            stroke-width="2"
+                            class="pointer-events-none"
+                        />
+                    {/if}
+                </g>
+            {/each}
+
+            <!-- Ports are above every component so that neighboring components don't cover them. -->
+            {#each editor.view.components as { id, ports } (id)}
+                {const moved = $derived(editor.viewport.components.has(id) ? delta : null)}
+                <g
+                    transform={
+                        moved
+                            ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
+                            : undefined
+                    }
+                >
+                    {#each ports as { position, value }, i (i)}
+                        <circle
+                            cx={position.x * GRID_SIZE}
+                            cy={position.y * GRID_SIZE}
+                            r={DOT_RADIUS}
+                            fill={valueColor(value)}
+                            stroke="transparent"
+                            stroke-width="4"
+                            onpointerdown={(e) => startWire(e, { component: id })}
+                            onpointerover={() => (hovered = { port: position })}
+                        />
+                    {/each}
+                </g>
+            {/each}
+
+            {#each editor.view.wires as { segment, value } (wireId(segment))}
+                {const selected = $derived(editor.viewport.wires.has(wireId(segment)))}
+                {const moved = $derived(selected ? delta : null)}
+                <g
+                    transform={
+                        moved
+                            ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
+                            : undefined
+                    }
+                >
+                    {#if selected}{@render line(segment, "var(--color-primary)", 5)}{/if}
+                    {#if moved}{@render line(segment, valueColor(value), 2)}{/if}
+                </g>
+                <g
+                    data-wire={wireId(segment)}
+                    class={[moved && "opacity-50"]}
+                    onpointerdown={(e) => handleWireDown(e, segment)}
+                    onpointerover={() => (hovered = { wire: wireId(segment) })}
+                >
+                    {@render line(segment, valueColor(value), 2)}
+                    {@render line(segment, "transparent", 6)}
+                    <!-- Larger hitboxes cover the hitboxes of wider ports & make wires easier to extend -->
+                    {#each [segment.start, segment.end] as { x, y }, i (i)}
+                        <circle
+                            cx={x * GRID_SIZE}
+                            cy={y * GRID_SIZE}
+                            r={DOT_RADIUS + 2}
+                            fill="transparent"
+                        />
+                    {/each}
+                </g>
+            {/each}
+
+            <g class="pointer-events-none">
+                {#each
+                    junctions(editor.view) as { position, value } (`${position.x},${position.y}`)
                 }
-            >
-                {#each ports as { position, value }, i (i)}
                     <circle
                         cx={position.x * GRID_SIZE}
                         cy={position.y * GRID_SIZE}
                         r={DOT_RADIUS}
                         fill={valueColor(value)}
-                        stroke="transparent"
-                        stroke-width="4"
-                        onpointerdown={(e) => startWire(e, { component: id })}
-                        onpointerover={() => (hovered = { port: position })}
                     />
                 {/each}
-            </g>
-        {/each}
 
-        {#each editor.view.wires as { segment, value } (wireId(segment))}
-            {const selected = $derived(editor.viewport.wires.has(wireId(segment)))}
-            {const moved = $derived(selected ? delta : null)}
-            <g
-                transform={
-                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
-                }
-            >
-                {#if selected}{@render line(segment, "var(--color-primary)", 5)}{/if}
-                {#if moved}{@render line(segment, valueColor(value), 2)}{/if}
-            </g>
-            <g
-                data-wire={wireId(segment)}
-                class={[moved && "opacity-50"]}
-                onpointerdown={(e) => handleWireDown(e, segment)}
-                onpointerover={() => (hovered = { wire: wireId(segment) })}
-            >
-                {@render line(segment, valueColor(value), 2)}
-                {@render line(segment, "transparent", 6)}
-                <!-- Larger hitboxes cover the hitboxes of wider ports & make wires easier to extend -->
-                {#each [segment.start, segment.end] as { x, y }, i (i)}
+                {#if hoverPoint}
                     <circle
-                        cx={x * GRID_SIZE}
-                        cy={y * GRID_SIZE}
-                        r={DOT_RADIUS + 2}
-                        fill="transparent"
+                        data-testid="hover-point"
+                        cx={hoverPoint.x * GRID_SIZE}
+                        cy={hoverPoint.y * GRID_SIZE}
+                        r={DOT_RADIUS + 1}
+                        fill="none"
+                        stroke="var(--color-port)"
+                        stroke-width="2"
                     />
+                {/if}
+
+                {#each newWires as wire, i (i)}
+                    {@render line(wire, "var(--color-foreground)", 2)}
                 {/each}
-            </g>
-        {/each}
 
-        <g class="pointer-events-none">
-            {#each junctions(editor.view) as { position, value } (`${position.x},${position.y}`)}
-                <circle
-                    cx={position.x * GRID_SIZE}
-                    cy={position.y * GRID_SIZE}
-                    r={DOT_RADIUS}
-                    fill={valueColor(value)}
-                />
-            {/each}
-
-            {#if hoverPoint}
-                <circle
-                    data-testid="hover-point"
-                    cx={hoverPoint.x * GRID_SIZE}
-                    cy={hoverPoint.y * GRID_SIZE}
-                    r={DOT_RADIUS + 1}
-                    fill="none"
-                    stroke="var(--color-port)"
-                    stroke-width="2"
-                />
-            {/if}
-
-            {#each newWires as wire, i (i)}
-                {@render line(wire, "var(--color-foreground)", 2)}
-            {/each}
-
-            {#if editor.placing && placingShape && placingOrigin}
-                {const { bounds, ports } = $derived(placingShape)}
-                <g
-                    opacity="0.5"
-                    transform="translate({placingOrigin.x * GRID_SIZE} {placingOrigin.y *
-                    GRID_SIZE})"
-                >
-                    <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
-                        <ComponentShape props={editor.placing} {bounds} />
+                {#if editor.placing && placingShape && placingOrigin}
+                    {const { bounds, ports } = $derived(placingShape)}
+                    <g
+                        opacity="0.5"
+                        transform="translate({placingOrigin.x * GRID_SIZE} {placingOrigin.y *
+                        GRID_SIZE})"
+                    >
+                        <g
+                            transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y *
+                            GRID_SIZE})"
+                        >
+                            <ComponentShape props={editor.placing} {bounds} />
+                        </g>
+                        {#each ports as { x, y }, i (i)}
+                            <circle
+                                cx={x * GRID_SIZE}
+                                cy={y * GRID_SIZE}
+                                r={DOT_RADIUS}
+                                fill="var(--color-port)"
+                            />
+                        {/each}
                     </g>
-                    {#each ports as { x, y }, i (i)}
-                        <circle
-                            cx={x * GRID_SIZE}
-                            cy={y * GRID_SIZE}
-                            r={DOT_RADIUS}
-                            fill="var(--color-port)"
-                        />
-                    {/each}
-                </g>
-            {/if}
+                {/if}
 
-            {#if marquee}
-                <rect
-                    x={marquee.min.x * GRID_SIZE}
-                    y={marquee.min.y * GRID_SIZE}
-                    width={(marquee.max.x - marquee.min.x) * GRID_SIZE}
-                    height={(marquee.max.y - marquee.min.y) * GRID_SIZE}
-                    stroke="var(--color-primary)"
-                    fill="var(--color-primary)"
-                    fill-opacity="0.1"
-                    vector-effect="non-scaling-stroke"
-                />
-            {/if}
+                {#if marquee}
+                    <rect
+                        x={marquee.min.x * GRID_SIZE}
+                        y={marquee.min.y * GRID_SIZE}
+                        width={(marquee.max.x - marquee.min.x) * GRID_SIZE}
+                        height={(marquee.max.y - marquee.min.y) * GRID_SIZE}
+                        stroke="var(--color-primary)"
+                        fill="var(--color-primary)"
+                        fill-opacity="0.1"
+                        vector-effect="non-scaling-stroke"
+                    />
+                {/if}
+            </g>
         </g>
     </svg>
 </div>
