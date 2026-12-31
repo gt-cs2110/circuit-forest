@@ -27,6 +27,7 @@ function loadSidebarWidth(side: Side) {
 class Settings {
     #theme = $state(loadTheme());
     #interfaceScale = $state(loadInterfaceScale());
+    #signedDecimals = $state(localStorage.getItem("signed-decimals") === "true");
     #sidebarWidths = $state.deep({
         left: loadSidebarWidth("left"),
         right: loadSidebarWidth("right"),
@@ -55,6 +56,15 @@ class Settings {
         await getCurrentWebview().setZoom(percent / 100);
         this.#interfaceScale = percent;
         localStorage.setItem("interface-scale", percent.toString());
+    }
+
+    /** Whether decimal values are displayed and entered in two's complement. */
+    get signedDecimals() {
+        return this.#signedDecimals;
+    }
+    set signedDecimals(signed: boolean) {
+        this.#signedDecimals = signed;
+        localStorage.setItem("signed-decimals", signed.toString());
     }
 
     get sidebarWidths(): Readonly<Record<Side, number>> {

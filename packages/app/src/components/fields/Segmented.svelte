@@ -4,6 +4,7 @@
         options,
         value,
         columns = options.length,
+        stacked = false,
         onselect,
     }: {
         label: string;
@@ -11,15 +12,21 @@
         /** undefined if the selection has different values */
         value: T | undefined;
         columns?: number;
+        /** Puts the label above the options instead of next to them. */
+        stacked?: boolean;
         onselect: (value: T) => void;
     } = $props();
 </script>
 
-<div role="group" aria-label={label}>
-    <span class="font-medium">{label}</span>
+<div
+    role="group"
+    aria-label={label}
+    class={[!stacked && "flex items-center justify-between gap-2"]}
+>
+    <span>{label}</span>
     <div
-        class="mt-1 grid overflow-hidden rounded border"
-        style:grid-template-columns="repeat({columns}, minmax(0, 1fr))"
+        class={["isolate grid border bg-panel-light", stacked ? "mt-1" : "w-3/5 shrink-0"]}
+        style:grid-template-columns="repeat({columns}, 1fr)"
     >
         {#each options as option (option.value)}
             <button
@@ -28,10 +35,10 @@
                 title={option.name}
                 aria-pressed={value === option.value}
                 class={[
-                    "cursor-pointer py-2 transition-colors",
+                    "relative -m-px cursor-pointer border bg-clip-padding py-1",
                     value === option.value
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-panel-light hover:bg-panel-dark",
+                        ? "z-10 border-primary bg-primary/10"
+                        : "border-transparent hover:bg-panel-dark",
                 ]}
                 onclick={() => onselect(option.value)}
             >

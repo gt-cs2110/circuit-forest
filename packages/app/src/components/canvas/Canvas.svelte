@@ -314,7 +314,8 @@
         }
         const typing =
             e.target instanceof HTMLTextAreaElement ||
-            (e.target instanceof HTMLInputElement && e.target.type !== "range");
+            (e.target instanceof HTMLInputElement &&
+                !["range", "checkbox"].includes(e.target.type));
         if (e.altKey || e.defaultPrevented || typing) return;
 
         if (e.key === "Escape") {

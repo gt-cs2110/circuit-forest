@@ -16,7 +16,7 @@
     popovertarget={id}
     aria-label="Settings"
     title="Settings"
-    class="cursor-pointer text-foreground-muted transition-colors hover:text-foreground"
+    class="cursor-pointer text-foreground-muted hover:text-foreground"
 >
     <Settings size={16} />
 </button>
@@ -38,11 +38,11 @@
             transition:flyAndScale={{ y: 8 }}
         >
             <fieldset>
-                <legend class="font-medium">Theme</legend>
+                <legend>Theme</legend>
                 {#each themeOptions as [theme, name] (theme)}
                     <label
                         class={[
-                            "mt-1 block cursor-pointer border p-1 transition-colors focus-within:outline",
+                            "mt-1 block cursor-pointer border p-1 focus-within:outline",
                             theme === settings.theme
                                 ? "border-primary bg-primary/10"
                                 : "bg-panel-light hover:border-primary",
@@ -65,6 +65,7 @@
                 options={scaleOptions}
                 value={settings.interfaceScale}
                 columns={3}
+                stacked
                 onselect={(scale) =>
                     settings.setInterfaceScale(scale).catch((e) => editor.showError(e))
                 }

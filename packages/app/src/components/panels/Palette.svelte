@@ -46,7 +46,7 @@
                         type="button"
                         aria-pressed={placing}
                         class={[
-                            "flex aspect-square cursor-pointer flex-col items-center border py-1 text-xs transition-colors",
+                            "flex aspect-square cursor-pointer flex-col items-center border py-1 text-xs",
                             placing
                                 ? "border-primary bg-primary/10"
                                 : "bg-panel-light hover:border-primary",
