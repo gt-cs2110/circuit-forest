@@ -1,24 +1,38 @@
 import {
     Project,
+    componentShape,
+    type Bounds,
     type CircuitId,
     type CircuitInfo,
     type CircuitView,
     type ComponentId,
     type ComponentProps,
     type ComponentSpec,
+    type ComponentView,
     type Handedness,
     type Items,
+    type MeshId,
+    type Meshes,
     type Orientation,
     type Point,
     type Segment,
 } from "circuitsim-wasm";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
+import { probeBounds, toggleableBits, type Signal } from "./display";
 import { openFile, saveFile } from "./files";
-import { add, wireId, type WireId } from "./geometry";
+import { add, keepOnCanvas, minPoint, wireId, type WireId } from "./geometry";
 import { withBitsize } from "./palette";
 
+const floating: Signal = { value: "", issue: undefined };
+
 const opposite: Record<Handedness, Handedness> = { TopLeft: "DownRight", DownRight: "TopLeft" };
+
+/** Pushes a component away from the edges of the canvas if it doesn't fit. */
+function pushOntoCanvas(spec: ComponentSpec): ComponentSpec {
+    const { bounds, ports } = componentShape(spec.props, spec.label);
+    return { ...spec, origin: keepOnCanvas(spec.origin, minPoint([bounds.min, ...ports])) };
+}
 
 /** Per subcircuit, selection and offset information. */
 class Viewport {
@@ -53,6 +67,7 @@ class Editor {
     circuits = $state.raw<CircuitInfo[]>([]);
     circuit = $state.raw<CircuitInfo>()!;
     view = $state.raw<CircuitView>({ components: [], wires: [] });
+    meshes = $state.raw<Meshes>(new Map());
     viewport = $state.raw(new Viewport());
 
     /** The component being placed. */
@@ -69,10 +84,45 @@ class Editor {
     selectedWires = $derived(
         this.view.wires.map((w) => w.segment).filter((s) => this.viewport.wires.has(wireId(s))),
     );
+    selectedMin = $derived(
+        minPoint([
+            ...this.selectedComponents.flatMap(({ bounds, ports }) => [
+                bounds.min,
+                ...ports.map((p) => p.position),
+            ]),
+            ...this.selectedWires.map((wire) => wire.start),
+        ]),
+    );
 
     constructor() {
         this.#project = new Project();
         this.show(this.#project.addCircuit());
+    }
+
+    // SIMULATION
+
+    /** Gets the value of a port or wire. Ports which can't connect to anything are floating. */
+    signalOf({ mesh }: { mesh: MeshId | undefined }): Signal {
+        return (mesh && this.meshes.get(mesh)) ?? floating;
+    }
+    /**
+     * Gets the bounds a component is displayed with.
+     *
+     * Probes take up the same space in the backend for any value, so this fits them to their value.
+     */
+    displayBounds({ spec: { props }, bounds, ports }: ComponentView): Bounds {
+        if (props.type !== "Probe") return bounds;
+        const [port] = ports;
+        return probeBounds(port.position, props.orientation, this.signalOf(port).value);
+    }
+
+    /** Gets the names of every tunnel besides this one. */
+    otherTunnelNames(id: ComponentId) {
+        const names = this.view.components
+            .filter((c) => c.id !== id && c.spec.props.type === "Tunnel")
+            .map((c) => c.spec.label.trim())
+            .filter((name) => name !== "");
+        return [...new Set(names)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     }
 
     // CIRCUITS
@@ -88,6 +138,7 @@ class Editor {
         this.circuits = this.#project.circuits();
         this.circuit = this.circuits.find((c) => c.id === id)!;
         this.view = this.#project.view(id);
+        this.meshes = this.#project.simulate(id);
         this.viewport = viewport;
 
         // Edits can merge or split wires, so some of the selected ones may no longer exist.
@@ -183,8 +234,26 @@ class Editor {
     }
     /** Updates every selected component, returning whether it succeeded. */
     updateSelected(update: (spec: ComponentSpec) => ComponentSpec) {
-        const updates = this.selectedComponents.map(({ id, spec }) => ({ id, spec: update(spec) }));
+        const updates = this.selectedComponents.map(({ id, spec }) => ({
+            id,
+            spec: pushOntoCanvas(update(spec)),
+        }));
         return this.#edit(() => this.#project.updateComponents(this.circuit.id, updates));
+    }
+    /** Flips a bit of a constant. */
+    toggleBit(id: ComponentId, bit: number) {
+        const component = this.view.components.find((c) => c.id === id);
+        if (!component) return;
+        const { spec } = component;
+        const bits = toggleableBits(component);
+        const value = bits.slice(0, bit) + (bits[bit] === "1" ? "0" : "1") + bits.slice(bit + 1);
+
+        if (spec.props.type === "Constant") {
+            const props = { ...spec.props, value };
+            this.#edit(() =>
+                this.#project.updateComponents(this.circuit.id, [{ id, spec: { ...spec, props } }]),
+            );
+        }
     }
     updateSelectedProps(update: (props: ComponentProps) => ComponentProps) {
         return this.updateSelected((spec) => ({ ...spec, props: update(spec.props) }));

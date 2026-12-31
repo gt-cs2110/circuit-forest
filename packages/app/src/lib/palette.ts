@@ -18,8 +18,10 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
         category: "Wiring",
         items: [
             { type: "Constant", value: "0", orientation },
-            { type: "Probe", bitsize, orientation },
+            { type: "Probe", orientation },
             { type: "Tunnel", orientation },
+            { type: "Power" },
+            { type: "Ground" },
         ],
     },
     {
@@ -39,6 +41,10 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Demux", bitsize, selsize: 1, orientation, handedness },
             { type: "Decoder", selsize: 1, orientation, handedness },
         ],
+    },
+    {
+        category: "Misc",
+        items: [{ type: "Text", alignment: "Center" }],
     },
 ];
 

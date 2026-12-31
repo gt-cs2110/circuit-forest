@@ -8,6 +8,7 @@
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use thiserror::Error;
 
+use crate::bitarray::{BitArray, BitState};
 use crate::engine::debug::DebugMap;
 use crate::engine::{Circuit, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
 use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, RelativeComponentBounds, coord_add};
@@ -580,6 +581,15 @@ impl MiddleCircuit<'_> {
     pub fn get_circuit_state(&self) -> &CircuitState {
         &circ!(self.state)
     }
+
+    /// Gets the value a port is outputting to the wire it's connected to.
+    ///
+    /// This is None if the port isn't an output or if it's floating.
+    pub fn get_driven_value(&self, port: FunctionPort) -> Option<BitArray> {
+        let value = self.get_circuit_state().get_port_value(port);
+        let is_output = circ!(self.graph)[port.gate].port_props[port.index].ty.accepts_output();
+        (is_output && !value.all(BitState::Imped)).then_some(value)
+    }
     
     /// Get the component properties for a given component key, returning an error if the component does not exist.
     pub fn get_component(&self, key: ComponentKey) -> Result<&ComponentProps, ReprEditErr> {
@@ -600,7 +610,7 @@ impl MiddleCircuit<'_> {
 #[cfg(test)]
 mod tests {
     use crate::bitarr;
-    use crate::middle_end::func::Constant;
+    use crate::middle_end::func::{Constant, Handedness, TriState};
     use crate::middle_end::func::Pin;
     use crate::middle_end::func::Tunnel;
 
@@ -774,6 +784,32 @@ mod tests {
             assert_eq!(circuit.get_circuit_state().get_node_value(kt0), bitarr![]);
             assert_eq!(circuit.get_circuit_state().get_node_value(ksu0), bitarr![1]);
         }
+    }
+
+    #[test]
+    fn middle_repr_driven_value() {
+        let mut repr = MiddleRepr::new();
+        let circuit_key = repr.add_circuit("Debug");
+        let mut circuit = repr.circuit(circuit_key);
+
+        let inner = TriState::new(1, Orientation::East, Handedness::DownRight);
+        let buffer = circuit.add_component(AddComponentArgs::unlabeled(inner, (10, 10))).unwrap();
+        let ports = circuit.get_component(buffer).unwrap().ports.clone();
+        let constant = |value, index: usize| {
+            AddComponentArgs::unlabeled(Constant::new(value, Orientation::East), ports[index])
+        };
+        let selector = circuit.add_component(constant(bitarr![1], 0)).unwrap();
+        circuit.add_component(constant(bitarr![1], 1)).unwrap();
+
+        let driven_values = |circuit: &mut MiddleCircuit<'_>| {
+            circuit.propagate();
+            let gate = circuit.get_component(buffer).unwrap().gate.unwrap();
+            [0, 1, 2].map(|index| circuit.get_driven_value(FunctionPort { gate, index }))
+        };
+        assert_eq!(driven_values(&mut circuit), [None, None, Some(bitarr![1])]);
+
+        circuit.batch_construct_and_overwrite([(selector, constant(bitarr![0], 0))], []).unwrap();
+        assert_eq!(driven_values(&mut circuit), [None; 3], "floating output should not drive a value");
     }
 
     fn tunnel(label: &str, origin: Coord) -> AddComponentArgs<'_> {

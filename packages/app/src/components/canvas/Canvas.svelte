@@ -9,8 +9,16 @@
         type Segment,
     } from "circuitsim-wasm";
     import { onMount } from "svelte";
-    import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP } from "@/lib/consts";
-    import { junctions, valueColor } from "@/lib/display";
+    import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP, LINE_HEIGHT } from "@/lib/consts";
+    import {
+        bitCells,
+        isLabelInside,
+        issueLabels,
+        issueNames,
+        junctions,
+        signalColor,
+        toggleableBits,
+    } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
     import {
@@ -18,6 +26,8 @@
         directions,
         equal,
         intersects,
+        keepOnCanvas,
+        minPoint,
         round,
         sub,
         wireId,
@@ -26,6 +36,8 @@
     } from "@/lib/geometry";
     import { onMenu } from "@/lib/menu";
     import { zoomBy, zoomScale, zoomTo } from "@/lib/zoom";
+    import Combobox from "../fields/Combobox.svelte";
+    import LiveTextarea from "../fields/LiveTextarea.svelte";
     import ComponentShape from "./ComponentShape.svelte";
 
     /** What the pointer is currently doing. All positions are in grid units except for `pan`. */
@@ -43,11 +55,21 @@
               additive: boolean;
           };
 
+    type Target = { port: Point } | { wire: WireId };
+
     let container: HTMLDivElement;
     let gesture = $state.raw<Gesture | null>(null);
     /** Position in pixels */
     let pointer = $state.raw<Point | null>(null);
-    let hovered = $state.raw<{ port: Point } | { wire: WireId } | null>(null);
+    /** Whether shift is held */
+    let shift = $state(false);
+    let hovered = $state.raw<Target | null>(null);
+    /** The port or wire whose value is shown, and the point on it which was clicked. */
+    let inspected = $state.raw<{ target: Target; position: Point } | null>(null);
+
+    let editingId = $state.raw<ComponentId | null>(null);
+    /** The text component or tunnel being edited on the canvas. */
+    const editing = $derived(editor.view.components.find((c) => c.id === editingId));
 
     const scale = $derived(zoomScale(editor.zoomLevel));
     const cell = $derived(GRID_SIZE * scale);
@@ -74,25 +96,38 @@
     const placingOrigin = $derived.by(() => {
         if (!placingShape || !pointer) return null;
         const { min, max } = placingShape.bounds;
-        return round(sub(toGrid(pointer), { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }));
+        const center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
+        const offset = round(sub(toGrid(pointer), center));
+        return keepOnCanvas(offset, minPoint([min, ...placingShape.ports]));
     });
 
+    /** whether the hovered port or wire still exists. separate so that it isn't checked on every move. */
+    const hoveredExists = $derived(hovered !== null && findTarget(hovered) !== undefined);
     /** where a new wire would start from the hovered port or wire */
     const hoverPoint = $derived.by(() => {
-        if (!hovered || !pointer || gesture || editor.placing) return null;
-
-        // Check that the hovered item wasn't removed
-        if ("port" in hovered) {
-            const { port } = hovered;
-            if (!editor.view.components.some((c) => c.ports.some((p) => equal(p.position, port))))
-                return null;
-            return port;
-        }
-        const { wire } = hovered;
-        if (editor.viewport.wires.has(wire)) return null;
-        if (!editor.view.wires.some((w) => wireId(w.segment) === wire)) return null;
-        return round(toGrid(pointer));
+        if (!hovered || !hoveredExists || !pointer || gesture || editor.placing || shift)
+            return null;
+        if ("port" in hovered) return hovered.port;
+        return editor.viewport.wires.has(hovered.wire) ? null : round(toGrid(pointer));
     });
+
+    const inspectedItem = $derived(inspected && findTarget(inspected.target));
+    const inspectedValue = $derived.by(() => {
+        if (!inspectedItem) return null;
+        const { value, issue } = editor.signalOf(inspectedItem);
+        // Wires without a bitsize don't have any bits
+        return value || (issue ? issueNames[issue] : "Z");
+    });
+
+    function findTarget(target: Target) {
+        if ("wire" in target) {
+            return editor.view.wires.find((w) => wireId(w.segment) === target.wire);
+        }
+        for (const { ports } of editor.view.components) {
+            const port = ports.find((p) => equal(p.position, target.port));
+            if (port) return port;
+        }
+    }
 
     function toPixels(e: MouseEvent): Point {
         const rect = container.getBoundingClientRect();
@@ -107,8 +142,11 @@
 
     function handlePointerDownCapture(e: PointerEvent) {
         pointer = toPixels(e);
+        // Only text editors are above the svg
+        if (e.target !== container && !(e.target instanceof SVGElement)) return;
         // commit any text being edited before the selection changes. sneaky bug
         commitFocused();
+        inspected = null;
 
         if (gesture) {
             e.stopPropagation();
@@ -157,13 +195,44 @@
         selectComponent(id, isAdditive(e));
         if (editor.viewport.components.has(id)) startMove(e);
     }
+    function handleBitDown(e: PointerEvent, id: ComponentId, bit: number) {
+        if (!e.shiftKey) return;
+        e.stopPropagation();
+        editor.toggleBit(id, bit);
+    }
+    function inspect(e: PointerEvent, target: Target) {
+        e.stopPropagation();
+        const position = "port" in target ? target.port : round(toGrid(toPixels(e)));
+        inspected = { target, position };
+    }
+    function handlePortDown(e: PointerEvent, component: ComponentId, port: Point) {
+        if (e.shiftKey) inspect(e, { port });
+        else startWire(e, { component });
+    }
     function handleWireDown(e: PointerEvent, segment: Segment) {
         e.stopPropagation();
         const id = wireId(segment);
+        if (e.shiftKey) return inspect(e, { wire: id });
         const { wires } = editor.viewport;
         if (!wires.has(id)) startWire(e, { wire: id });
         else if (isAdditive(e)) wires.delete(id);
         else startMove(e);
+    }
+
+    function setLabel(label: string) {
+        editor.updateSelected((s) => ({ ...s, label }));
+    }
+    function handleDoubleClick(e: MouseEvent) {
+        // The target is always the container since gestures capture the pointer
+        const id = document
+            .elementFromPoint(e.clientX, e.clientY)
+            ?.closest<SVGElement>("[data-component]")?.dataset.component;
+        const component = editor.view.components.find((c) => c.id === id);
+        if (!component || !isLabelInside(component.spec.props)) return;
+
+        editor.viewport.clearSelection();
+        editor.viewport.components.add(component.id);
+        editingId = component.id;
     }
 
     function handlePointerMove(e: PointerEvent) {
@@ -179,13 +248,16 @@
                 gesture = { ...gesture, end: position };
                 break;
             case "move": {
-                const delta = round(sub(position, gesture.start));
+                const offset = round(sub(position, gesture.start));
+                const delta = keepOnCanvas(offset, editor.selectedMin);
                 if (!equal(delta, gesture.delta)) gesture = { ...gesture, delta };
                 break;
             }
             case "wire": {
                 const end = round(position);
                 if (equal(end, gesture.end)) break;
+                // WebKit doesn't always send pointerover events while the pointer is captured
+                hovered = null;
                 const { start } = gesture;
                 const wasStraight = gesture.end.x === start.x || gesture.end.y === start.y;
                 const horizontalFirst = wasStraight
@@ -206,8 +278,10 @@
                 // Ignore clicks which moved slightly
                 const size = sub(area.max, area.min);
                 if (Math.max(size.x, size.y) * cell < DRAG_THRESHOLD) break;
-                for (const { id, bounds } of editor.view.components) {
-                    if (intersects(area, bounds)) editor.viewport.components.add(id);
+                for (const component of editor.view.components) {
+                    if (intersects(area, editor.displayBounds(component))) {
+                        editor.viewport.components.add(component.id);
+                    }
                 }
                 for (const { segment } of editor.view.wires) {
                     if (intersects(area, boundsOf(segment.start, segment.end))) {
@@ -266,18 +340,23 @@
             }
             return;
         }
-        const typing = e.target instanceof HTMLInputElement && e.target.type !== "range";
+        const inputType = e.target instanceof HTMLInputElement ? e.target.type : null;
+        const typing =
+            e.target instanceof HTMLTextAreaElement ||
+            (inputType !== null && !["range", "checkbox", "radio"].includes(inputType));
         if (e.altKey || e.defaultPrevented || typing) return;
 
         if (e.key === "Escape") {
             if (gesture) gesture = null;
             else if (editor.placing) editor.placing = null;
+            else if (inspected) inspected = null;
             else editor.viewport.clearSelection();
         } else if (gesture) {
             return;
         } else if (e.key === "Backspace" || e.key === "Delete") {
             if (!editor.placing) editor.removeSelected();
         } else if (e.key in arrows) {
+            if (inputType === "radio") return;
             e.preventDefault();
             editor.orient(arrows[e.key]);
         } else if (e.key.toLowerCase() === "h") {
@@ -286,7 +365,13 @@
     }
 </script>
 
-<svelte:window onkeydown={handleKeyDown} />
+<svelte:window
+    onkeydown={handleKeyDown}
+    onkeydowncapture={(e) => (shift = e.shiftKey)}
+    onkeyupcapture={(e) => (shift = e.shiftKey)}
+    onpointermovecapture={(e) => (shift = e.shiftKey)}
+    onblur={() => (shift = false)}
+/>
 
 {#snippet line({ start, end }: Segment, stroke: string, width: number)}
     <line
@@ -320,11 +405,19 @@
     </text>
 {/snippet}
 
-{#snippet body({ spec, bounds, ports }: ComponentView)}
+{#snippet body(component: ComponentView)}
+    {const { id, spec, ports } = $derived(component)}
+    {const bounds = $derived(editor.displayBounds(component))}
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
-        <ComponentShape props={spec.props} label={spec.label} {bounds} value={ports[0]?.value} />
+        <ComponentShape
+            props={spec.props}
+            label={spec.label}
+            {bounds}
+            value={ports[0] && editor.signalOf(ports[0]).value}
+            editing={id === editingId}
+        />
     </g>
-    {#if spec.label && spec.props.type !== "Tunnel"}
+    {#if spec.label && !isLabelInside(spec.props)}
         {@render label(spec.label, spec.labelLocation, bounds)}
     {/if}
 {/snippet}
@@ -346,6 +439,7 @@
     onpointerup={handlePointerUp}
     onpointercancel={() => (gesture = null)}
     onpointerleave={() => (pointer = null)}
+    ondblclick={handleDoubleClick}
     onwheel={handleWheel}
 >
     <svg class="pointer-events-none absolute inset-0 size-full">
@@ -369,167 +463,299 @@
         <rect width="100%" height="100%" fill="url(#grid)" />
     </svg>
 
-    <svg
-        class="absolute origin-top-left overflow-visible"
-        style:transform="translate({offset.x + cell / 2}px, {offset.y + cell / 2}px) scale({scale})"
-    >
-        {#each editor.view.components as component (component.id)}
-            {const { id, bounds } = $derived(component)}
-            <g
-                data-component={id}
-                class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
-                onpointerdown={(e) => handleComponentDown(e, id)}
-            >
-                <!-- rectangular hitbox -->
-                <rect
-                    x={bounds.min.x * GRID_SIZE}
-                    y={bounds.min.y * GRID_SIZE}
-                    width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
-                    height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
-                    fill="transparent"
-                />
-                {@render body(component)}
-            </g>
-        {/each}
-
-        {#each editor.view.components as component (component.id)}
-            {const { id, bounds } = $derived(component)}
-            {const selected = $derived(editor.viewport.components.has(id))}
-            {const moved = $derived(selected ? delta : null)}
-            <g
-                transform={
-                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
-                }
-            >
-                {#if moved}{@render body(component)}{/if}
-                {#if selected}
+    <svg class="pointer-events-none absolute inset-0 size-full">
+        <!-- WebKit blurs SVGs scaled with CSS, so we scale the contents instead. -->
+        <g
+            class="pointer-events-auto"
+            transform="translate({offset.x + cell / 2} {offset.y + cell / 2}) scale({scale})"
+        >
+            {#each editor.view.components as component (component.id)}
+                {const { id } = $derived(component)}
+                {const bounds = $derived(editor.displayBounds(component))}
+                {const bits = $derived(toggleableBits(component).length)}
+                <g
+                    data-component={id}
+                    class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
+                    onpointerdown={(e) => handleComponentDown(e, id)}
+                >
+                    <!-- rectangular hitbox -->
                     <rect
                         x={bounds.min.x * GRID_SIZE}
                         y={bounds.min.y * GRID_SIZE}
                         width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
                         height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
-                        fill="none"
-                        stroke="var(--color-primary)"
-                        stroke-width="2"
-                        class="pointer-events-none"
+                        fill="transparent"
                     />
-                {/if}
-            </g>
-        {/each}
+                    {@render body(component)}
+                    {#each bitCells(bits, bounds.max.x - bounds.min.x) as cell, bit (bit)}
+                        <rect
+                            data-bit={bit}
+                            x={(bounds.min.x + cell.x) * GRID_SIZE}
+                            y={(bounds.min.y + cell.y) * GRID_SIZE}
+                            width={cell.width * GRID_SIZE}
+                            height={cell.height * GRID_SIZE}
+                            fill="transparent"
+                            class={[shift && !editor.placing && "cursor-pointer"]}
+                            onpointerdown={(e) => handleBitDown(e, id, bit)}
+                        />
+                    {/each}
+                </g>
+            {/each}
 
-        <!-- Ports are above every component so that neighboring components don't cover them. -->
-        {#each editor.view.components as { id, ports } (id)}
-            {const moved = $derived(editor.viewport.components.has(id) ? delta : null)}
-            <g
-                transform={
-                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
-                }
-            >
-                {#each ports as { position, value }, i (i)}
+            {#each editor.view.components as component (component.id)}
+                {const { id } = $derived(component)}
+                {const bounds = $derived(editor.displayBounds(component))}
+                {const selected = $derived(editor.viewport.components.has(id))}
+                {const moved = $derived(selected ? delta : null)}
+                <g
+                    transform={
+                        moved
+                            ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
+                            : undefined
+                    }
+                >
+                    {#if moved}{@render body(component)}{/if}
+                    {#if selected}
+                        <rect
+                            x={bounds.min.x * GRID_SIZE}
+                            y={bounds.min.y * GRID_SIZE}
+                            width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
+                            height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
+                            fill="none"
+                            stroke="var(--color-primary)"
+                            stroke-width="2"
+                            class="pointer-events-none"
+                        />
+                    {/if}
+                </g>
+            {/each}
+
+            <!-- Ports are above every component so that neighboring components don't cover them. -->
+            {#each editor.view.components as { id, ports } (id)}
+                {const moved = $derived(editor.viewport.components.has(id) ? delta : null)}
+                <g
+                    transform={
+                        moved
+                            ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
+                            : undefined
+                    }
+                >
+                    {#each ports as port, i (i)}
+                        {const { position } = $derived(port)}
+                        <circle
+                            cx={position.x * GRID_SIZE}
+                            cy={position.y * GRID_SIZE}
+                            r={DOT_RADIUS}
+                            fill={signalColor(editor.signalOf(port))}
+                            stroke="transparent"
+                            stroke-width="4"
+                            class={[shift && !editor.placing && "cursor-pointer"]}
+                            onpointerdown={(e) => handlePortDown(e, id, position)}
+                            onpointerover={() => (hovered = { port: position })}
+                        />
+                    {/each}
+                </g>
+            {/each}
+
+            {#each editor.view.wires as wire (wireId(wire.segment))}
+                {const { segment } = $derived(wire)}
+                {const selected = $derived(editor.viewport.wires.has(wireId(segment)))}
+                {const color = $derived(signalColor(editor.signalOf(wire)))}
+                {const width = $derived(wire.mesh === inspectedItem?.mesh ? 4 : 2)}
+                {const moved = $derived(selected ? delta : null)}
+                <g
+                    transform={
+                        moved
+                            ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})`
+                            : undefined
+                    }
+                >
+                    {#if selected}{@render line(segment, "var(--color-primary)", 5)}{/if}
+                    {#if moved}{@render line(segment, color, width)}{/if}
+                </g>
+                <g
+                    data-wire={wireId(segment)}
+                    class={[moved && "opacity-50", shift && !editor.placing && "cursor-pointer"]}
+                    onpointerdown={(e) => handleWireDown(e, segment)}
+                    onpointerover={() => (hovered = { wire: wireId(segment) })}
+                >
+                    {@render line(segment, color, width)}
+                    {@render line(segment, "transparent", 6)}
+                    <!-- Larger hitboxes cover the hitboxes of wider ports & make wires easier to extend -->
+                    {#each [segment.start, segment.end] as { x, y }, i (i)}
+                        <circle
+                            cx={x * GRID_SIZE}
+                            cy={y * GRID_SIZE}
+                            r={DOT_RADIUS + 2}
+                            fill="transparent"
+                        />
+                    {/each}
+                </g>
+            {/each}
+
+            <g class="pointer-events-none">
+                {#each junctions(editor.view) as { position, mesh } (`${position.x},${position.y}`)}
                     <circle
                         cx={position.x * GRID_SIZE}
                         cy={position.y * GRID_SIZE}
                         r={DOT_RADIUS}
-                        fill={valueColor(value)}
-                        stroke="transparent"
-                        stroke-width="4"
-                        onpointerdown={(e) => startWire(e, { component: id })}
-                        onpointerover={() => (hovered = { port: position })}
+                        fill={signalColor(editor.signalOf({ mesh }))}
                     />
                 {/each}
-            </g>
-        {/each}
 
-        {#each editor.view.wires as { segment, value } (wireId(segment))}
-            {const selected = $derived(editor.viewport.wires.has(wireId(segment)))}
-            {const moved = $derived(selected ? delta : null)}
-            <g
-                transform={
-                    moved ? `translate(${moved.x * GRID_SIZE} ${moved.y * GRID_SIZE})` : undefined
+                {#each
+                    issueLabels(editor.view, editor.meshes) as {
+                        position,
+                        issue,
+                        text,
+                    } (`${position.x},${position.y}`)
                 }
-            >
-                {#if selected}{@render line(segment, "var(--color-primary)", 5)}{/if}
-                {#if moved}{@render line(segment, valueColor(value), 2)}{/if}
-            </g>
-            <g
-                data-wire={wireId(segment)}
-                class={[moved && "opacity-50"]}
-                onpointerdown={(e) => handleWireDown(e, segment)}
-                onpointerover={() => (hovered = { wire: wireId(segment) })}
-            >
-                {@render line(segment, valueColor(value), 2)}
-                {@render line(segment, "transparent", 6)}
-                <!-- Larger hitboxes cover the hitboxes of wider ports & make wires easier to extend -->
-                {#each [segment.start, segment.end] as { x, y }, i (i)}
-                    <circle
-                        cx={x * GRID_SIZE}
-                        cy={y * GRID_SIZE}
-                        r={DOT_RADIUS + 2}
-                        fill="transparent"
-                    />
-                {/each}
-            </g>
-        {/each}
-
-        <g class="pointer-events-none">
-            {#each junctions(editor.view) as { position, value } (`${position.x},${position.y}`)}
-                <circle
-                    cx={position.x * GRID_SIZE}
-                    cy={position.y * GRID_SIZE}
-                    r={DOT_RADIUS}
-                    fill={valueColor(value)}
-                />
-            {/each}
-
-            {#if hoverPoint}
-                <circle
-                    data-testid="hover-point"
-                    cx={hoverPoint.x * GRID_SIZE}
-                    cy={hoverPoint.y * GRID_SIZE}
-                    r={DOT_RADIUS + 1}
-                    fill="none"
-                    stroke="var(--color-port)"
-                    stroke-width="2"
-                />
-            {/if}
-
-            {#each newWires as wire, i (i)}
-                {@render line(wire, "var(--color-foreground)", 2)}
-            {/each}
-
-            {#if editor.placing && placingShape && placingOrigin}
-                {const { bounds, ports } = $derived(placingShape)}
-                <g
-                    opacity="0.5"
-                    transform="translate({placingOrigin.x * GRID_SIZE} {placingOrigin.y *
-                    GRID_SIZE})"
-                >
-                    <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
-                        <ComponentShape props={editor.placing} {bounds} />
-                    </g>
-                    {#each ports as { x, y }, i (i)}
-                        <circle
-                            cx={x * GRID_SIZE}
-                            cy={y * GRID_SIZE}
-                            r={DOT_RADIUS}
-                            fill="var(--color-port)"
+                    {const width = $derived(text.length * 6 + 6)}
+                    <g
+                        data-testid="issue-label"
+                        transform="translate({position.x * GRID_SIZE} {position.y * GRID_SIZE -
+                        18})"
+                    >
+                        <rect
+                            x={-width / 2}
+                            y={-7}
+                            {width}
+                            height={14}
+                            rx={3}
+                            fill={signalColor({ value: "", issue })}
                         />
-                    {/each}
-                </g>
-            {/if}
+                        <text
+                            text-anchor="middle"
+                            class="translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
+                        >
+                            {text}
+                        </text>
+                    </g>
+                {/each}
 
-            {#if marquee}
-                <rect
-                    x={marquee.min.x * GRID_SIZE}
-                    y={marquee.min.y * GRID_SIZE}
-                    width={(marquee.max.x - marquee.min.x) * GRID_SIZE}
-                    height={(marquee.max.y - marquee.min.y) * GRID_SIZE}
-                    stroke="var(--color-primary)"
-                    fill="var(--color-primary)"
-                    fill-opacity="0.1"
-                    vector-effect="non-scaling-stroke"
-                />
-            {/if}
+                {#if hoverPoint}
+                    <circle
+                        data-testid="hover-point"
+                        cx={hoverPoint.x * GRID_SIZE}
+                        cy={hoverPoint.y * GRID_SIZE}
+                        r={DOT_RADIUS + 1}
+                        fill="none"
+                        stroke="var(--color-port)"
+                        stroke-width="2"
+                    />
+                {/if}
+
+                {#each newWires as wire, i (i)}
+                    {@render line(wire, "var(--color-foreground)", 2)}
+                {/each}
+
+                {#if editor.placing && placingShape && placingOrigin}
+                    {const { bounds, ports } = $derived(placingShape)}
+                    <g
+                        opacity="0.5"
+                        transform="translate({placingOrigin.x * GRID_SIZE} {placingOrigin.y *
+                        GRID_SIZE})"
+                    >
+                        <g
+                            transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y *
+                            GRID_SIZE})"
+                        >
+                            <ComponentShape props={editor.placing} {bounds} />
+                        </g>
+                        {#each ports as { x, y }, i (i)}
+                            <circle
+                                cx={x * GRID_SIZE}
+                                cy={y * GRID_SIZE}
+                                r={DOT_RADIUS}
+                                fill="var(--color-port)"
+                            />
+                        {/each}
+                    </g>
+                {/if}
+
+                {#if marquee}
+                    <rect
+                        x={marquee.min.x * GRID_SIZE}
+                        y={marquee.min.y * GRID_SIZE}
+                        width={(marquee.max.x - marquee.min.x) * GRID_SIZE}
+                        height={(marquee.max.y - marquee.min.y) * GRID_SIZE}
+                        stroke="var(--color-primary)"
+                        fill="var(--color-primary)"
+                        fill-opacity="0.1"
+                        vector-effect="non-scaling-stroke"
+                    />
+                {/if}
+            </g>
         </g>
     </svg>
+
+    {#if editing}
+        {const { id, spec, bounds } = $derived(editing)}
+        {const { props, label } = $derived(spec)}
+        {const height = $derived(bounds.max.y - bounds.min.y)}
+        <!-- The text itself is in the svg so only the caret and selection are visible -->
+        {const area = $derived(`
+            left: ${offset.x + (bounds.min.x + 0.5) * cell}px;
+            top: ${offset.y + (bounds.min.y + 0.5) * cell}px;
+            width: ${(bounds.max.x - bounds.min.x) * cell}px;
+            height: ${height * cell}px;
+            font-size: ${12 * scale}px;
+        `)}
+        {#if props.type === "Text"}
+            {const lines = $derived(label.split("\n").length)}
+            <LiveTextarea
+                aria-label="Edit text"
+                value={label}
+                oncommit={setLabel}
+                spellcheck={false}
+                class="absolute resize-none overflow-hidden font-mono whitespace-pre text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-transparent"
+                style="
+                    {area}
+                    padding-top: {((height - lines * LINE_HEIGHT) / 2) * cell}px;
+                    line-height: {LINE_HEIGHT * cell}px;
+                    text-align: {props.alignment.toLowerCase()};
+                "
+                onpointerdown={(e) => e.stopPropagation()}
+                onkeydown={(e) => {
+                    if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
+                }}
+                onblur={() => (editingId = null)}
+                {@attach (field) => {
+                    field.focus();
+                    field.setSelectionRange(0, field.value.length);
+                }}
+            />
+        {:else if props.type === "Tunnel"}
+            {const tip = { North: "top", East: "right", South: "bottom", West: "left" }}
+            <div class="contents" onpointerdown={(e) => e.stopPropagation()}>
+                <Combobox
+                    aria-label="Edit name"
+                    value={label}
+                    options={editor.otherTunnelNames(id)}
+                    oncommit={setLabel}
+                    class="absolute text-center font-mono text-transparent caret-black outline-none selection:bg-primary/30 selection:text-transparent"
+                    style="{area} padding-{tip[props.orientation]}: {cell / 2}px;"
+                    oninput={(e) => setLabel(e.currentTarget.value)}
+                    onblur={() => (editingId = null)}
+                    {@attach (field) => field.focus()}
+                />
+            </div>
+        {/if}
+    {/if}
+
+    {#if inspected && inspectedValue}
+        {const x = $derived(offset.x + (inspected.position.x + 0.5) * cell)}
+        {const y = $derived(offset.y + (inspected.position.y + 0.5) * cell)}
+        {const gap = $derived((DOT_RADIUS + 2) * scale + 3)}
+        {const width = $derived(`(${inspectedValue.length}ch + 1rem)`)}
+        <div
+            data-testid="inspected-value"
+            class="pointer-events-none absolute border border-tooltip-border bg-tooltip-background py-0.5 text-center font-mono text-xs text-tooltip-foreground"
+            style:width="calc{width}"
+            style:left="clamp(0.25rem, {x}px - {width} / 2, 100% - {width} - 0.25rem)"
+            style:bottom="clamp(0.25rem, 100% - {y - gap}px, 100% - 1.75rem)"
+        >
+            {inspectedValue}
+        </div>
+    {/if}
 </div>

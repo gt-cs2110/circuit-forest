@@ -43,16 +43,17 @@
         tabindex="-1"
         aria-label="{name} {label}"
         disabled={value === undefined || value === limit}
-        class="grid w-6 cursor-pointer place-items-center hover:bg-panel-dark disabled:cursor-default disabled:opacity-30"
+        class="grid w-6 shrink-0 cursor-pointer place-items-center border hover:bg-panel-dark disabled:cursor-default disabled:opacity-30
+            {step === 1 ? 'border-l-0' : 'border-r-0'}"
         onclick={() => commit(step)}
     >
         <Icon size={12} />
     </button>
 {/snippet}
 
-<div class="flex items-center justify-between">
-    <label for={id} class="font-medium">{label}</label>
-    <div class="flex overflow-hidden rounded border bg-panel-light">
+<div class="flex items-center justify-between gap-2">
+    <label for={id}>{label}</label>
+    <div class="flex w-3/5 shrink-0 bg-panel-light">
         {@render stepper("Decrease", -1, Minus, min)}
         <input
             bind:this={input}
@@ -66,7 +67,7 @@
             autocomplete="off"
             value={value ?? ""}
             placeholder="Mixed"
-            class="w-12 border-x px-1 py-1 text-center tabular-nums placeholder:text-foreground-muted"
+            class="min-w-0 flex-1 border px-1 py-1 text-center tabular-nums placeholder:text-foreground-muted"
             onfocus={() => input.select()}
             onchange={() => commit()}
             onkeydown={handleKeyDown}

@@ -1,3 +1,4 @@
+import "@fontsource/jetbrains-mono/400.css";
 import init from "circuitsim-wasm";
 import { mount } from "svelte";
 import "./app.css";

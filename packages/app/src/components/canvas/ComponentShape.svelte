@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { Bounds, ComponentProps, Orientation } from "circuitsim-wasm";
-    import { BUBBLE_SIZE, GRID_SIZE as G } from "@/lib/consts";
+    import { BUBBLE_SIZE, GRID_SIZE as G, LINE_HEIGHT } from "@/lib/consts";
     import { typeName } from "@/lib/display";
     import { isHorizontal } from "@/lib/geometry";
     import BitText from "./BitText.svelte";
@@ -10,12 +10,15 @@
         label = "",
         bounds,
         value = "",
+        editing = false,
     }: {
         props: ComponentProps;
         label?: string;
         bounds: Bounds;
         /** value of a probe or pin */
         value?: string;
+        /** whether text is being edited, which hides the placeholder */
+        editing?: boolean;
     } = $props();
 
     const degrees: Record<Orientation, number> = { East: 0, South: 90, West: 180, North: 270 };
@@ -63,6 +66,12 @@
         ]);
     }
 
+    const alignments = {
+        Left: { x: 0, anchor: "start" },
+        Center: { x: 0.5, anchor: "middle" },
+        Right: { x: 1, anchor: "end" },
+    } as const;
+
     const opposite = { East: "West", West: "East", North: "South", South: "North" } as const;
 
     const tunnel = $derived.by(() => {
@@ -93,7 +102,7 @@
         {y}
         text-anchor="middle"
         stroke="none"
-        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xs select-none"
+        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xs whitespace-pre select-none"
     >
         {content}
     </text>
@@ -137,8 +146,48 @@
         <rect width={w} height={h} rx={G} />
     {:else if props.type === "Pin"}
         <rect width={w} height={h} rx={props.is_input ? 0 : G} stroke-width="2" />
+    {:else if props.type === "Power"}
+        <path
+            d="M 0 0 H {w} M {w / 2} 0 V {h}"
+            fill="none"
+            stroke="var(--color-wire-high)"
+            stroke-width="2"
+        />
+    {:else if props.type === "Ground"}
+        <path
+            d="M {w / 2} 0 V {h / 2} M 0 {h / 2} H {w} L {w / 2} {h} Z"
+            fill="none"
+            stroke="var(--color-wire-low)"
+            stroke-width="2"
+        />
+    {:else if props.type === "Text"}
+        <g stroke="none" class="pointer-events-none fill-foreground font-mono text-xs select-none">
+            {#if editing || label}
+                {const { x, anchor } = $derived(alignments[props.alignment])}
+                {const lines = $derived(label.split("\n"))}
+                {#each lines as line, i (i)}
+                    <text
+                        x={x * w}
+                        y={h / 2 + (i - (lines.length - 1) / 2) * LINE_HEIGHT * G}
+                        text-anchor={anchor}
+                        class="translate-y-[0.5cap] whitespace-pre"
+                    >
+                        {line}
+                    </text>
+                {/each}
+            {:else}
+                <text
+                    x={w / 2}
+                    y={h / 2}
+                    text-anchor="middle"
+                    class="translate-y-[0.5cap] font-serif text-lg font-bold"
+                >
+                    T
+                </text>
+            {/if}
+        </g>
     {:else}
-        <!-- TODO: splitter, power, ground -->
+        <!-- TODO: splitter -->
         <rect width={w} height={h} />
         {@render text(typeName(props)[0], w / 2, h / 2)}
     {/if}

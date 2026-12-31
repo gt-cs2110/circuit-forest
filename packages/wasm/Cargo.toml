@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 [dependencies]
 circuitsim-engine = { path = "../backend", features = ["ts"] }
 console_error_panic_hook = "0.1.7"
+getrandom = { version = "0.4.4", features = ["wasm_js"] }
 serde = { version = "1.0.228", features = ["derive"] }
 slotmap = "1.1.1"
 tsify = { version = "0.5.8", default-features = false, features = ["js"] }
