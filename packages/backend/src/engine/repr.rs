@@ -3,9 +3,9 @@
 
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 
-use crate::bitarray::BitArray;
+use crate::bitarray::{BitArray, MismatchedBitsizes};
 use crate::engine::graph::{CircuitGraph, FunctionKey, FunctionNode, FunctionPort, ValueKey};
-use crate::engine::state::CircuitState;
+use crate::engine::state::{CircuitState, FunctionState, TransientState};
 use crate::engine::func::{self, ComponentFn};
 
 new_key_type! {
@@ -229,7 +229,7 @@ impl Circuit<'_> {
     /// If [`Circuit::propagate`] is called after this, the update propagates to the rest of the graph.
     /// 
     /// [`ValueNode`]: super::graph::ValueNode
-    pub fn replace_value(&mut self, key: ValueKey, val: BitArray) -> Result<(), crate::bitarray::MismatchedBitsizes> {
+    pub fn replace_value(&mut self, key: ValueKey, val: BitArray) -> Result<(), MismatchedBitsizes> {
         circ!(self.states)[key].replace_value(val)?;
 
         circ!(self.states).transient.mark_update(key, false);
@@ -238,13 +238,9 @@ impl Circuit<'_> {
     /// Updates the port of a [`FunctionNode`] with the specified value, raising `Err` if bitsizes do not match.
     /// 
     /// If [`Circuit::propagate`] is called after this, the update propagates to the rest of the graph.
-    pub fn replace_port(&mut self, port: FunctionPort, val: BitArray) -> Result<(), crate::bitarray::MismatchedBitsizes> {
-        circ!(self.states)[port.gate].replace_port(port.index, val)?;
-
-        if let Some(wire) = circ!(self.graphs)[port.gate].links[port.index] {
-            circ!(self.states).transient.mark_update(wire, true);
-        }
-        Ok(())
+    pub fn replace_port(&mut self, port: FunctionPort, val: BitArray) -> Result<(), MismatchedBitsizes> {
+        let state = &mut circ!(self.states);
+        circuit_replace_port(&circ!(self.graphs), &mut state.functions[port.gate], &mut state.transient, port, val)
     }
 
     /// Joins a set of value nodes into one.
@@ -265,7 +261,7 @@ impl Circuit<'_> {
 
     /// Sets the input state for the input.
     #[allow(dead_code)]
-    pub(crate) fn set_input(&mut self, key: FunctionKey, value: BitArray) -> Result<(), crate::bitarray::MismatchedBitsizes> {
+    pub(crate) fn set_input(&mut self, key: FunctionKey, value: BitArray) -> Result<(), MismatchedBitsizes> {
         assert!(matches!(circ!(self.graphs).functions[key].func, ComponentFn::Input(_)), "Expected input function");
         self.replace_port(FunctionPort { gate: key, index: 0 }, value)?;
 
@@ -280,6 +276,20 @@ impl Circuit<'_> {
     }
 }
 
+pub(crate) fn circuit_replace_port(
+    graph: &CircuitGraph,
+    func_state: &mut FunctionState,
+    transient: &mut TransientState,
+    port: FunctionPort,
+    val: BitArray
+) -> Result<(), MismatchedBitsizes> {
+    func_state.replace_port(port.index, val)?;
+
+    if let Some(wire) = graph[port.gate].links[port.index] {
+        transient.mark_update(wire, true);
+    }
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;

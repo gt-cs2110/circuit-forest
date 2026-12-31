@@ -1,5 +1,5 @@
 use crate::engine::state::{CircuitState, InnerFunctionState};
-use crate::engine::{CircuitGraphMap, CircuitKey};
+use crate::engine::{CircuitGraphMap, CircuitKey, FunctionPort, circuit_replace_port};
 use crate::engine::func::{Component, ComponentFn, PortProperties, PortType, PortUpdate, RunContext};
 
 /// A subcircuit component.
@@ -40,16 +40,13 @@ impl Component for Subcircuit {
             unreachable!("Subcircuit's inner state was unexpectedly not a CircuitState");
         };
 
+        let graph = &ctx.graphs[self.key];
         let mut i = 0;
-        for ((fk, fst), &value) in st.functions.iter_mut()
-            .filter(|&(k, _)| matches!(&ctx.graphs[self.key][k].func, ComponentFn::Input(_)))
+        for ((gate, func_state), &value) in st.functions.iter_mut()
+            .filter(|&(k, _)| matches!(&graph[k].func, ComponentFn::Input(_)))
             .zip(ctx.new_ports)
         {
-            // FIXME: This is equivalent to [`Circuit::replace_port`].
-            let result = fst.replace_port(0, value);
-            if let Some(wire) = ctx.graphs[self.key].functions[fk].links[0] {
-                st.transient.mark_update(wire, true);
-            }
+            let result = circuit_replace_port(graph, func_state, &mut st.transient, FunctionPort { gate, index: 0 }, value);
             assert!(result.is_ok(), "Port update should have the correct bitsize");
 
             i += 1;
@@ -57,7 +54,7 @@ impl Component for Subcircuit {
 
         st.propagate(ctx.graphs, self.key);
         st.functions.iter()
-            .filter(|&(k, _)| matches!(&ctx.graphs[self.key][k].func, ComponentFn::Output(_)))
+            .filter(|&(k, _)| matches!(&graph[k].func, ComponentFn::Output(_)))
             .map(|(_, f)| f.get_port(0))
             .zip(i..)
             .map(|(value, index)| PortUpdate { index, value })
