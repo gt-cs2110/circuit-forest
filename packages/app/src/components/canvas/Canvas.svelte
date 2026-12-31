@@ -10,7 +10,7 @@
     } from "circuitsim-wasm";
     import { onMount } from "svelte";
     import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE, LABEL_GAP, LINE_HEIGHT } from "@/lib/consts";
-    import { isLabelInside, junctions, valueColor } from "@/lib/display";
+    import { bitCells, isLabelInside, junctions, toggleableBits, valueColor } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { commitFocused } from "@/lib/focus";
     import {
@@ -50,6 +50,8 @@
     let gesture = $state.raw<Gesture | null>(null);
     /** Position in pixels */
     let pointer = $state.raw<Point | null>(null);
+    /** Whether shift is held */
+    let shift = $state(false);
     let hovered = $state.raw<{ port: Point } | { wire: WireId } | null>(null);
 
     let editingId = $state.raw<ComponentId | null>(null);
@@ -171,6 +173,11 @@
         e.stopPropagation();
         selectComponent(id, isAdditive(e));
         if (editor.viewport.components.has(id)) startMove(e);
+    }
+    function handleBitDown(e: PointerEvent, id: ComponentId, bit: number) {
+        if (!e.shiftKey) return;
+        e.stopPropagation();
+        editor.toggleBit(id, bit);
     }
     function handleWireDown(e: PointerEvent, segment: Segment) {
         e.stopPropagation();
@@ -317,7 +324,13 @@
     }
 </script>
 
-<svelte:window onkeydown={handleKeyDown} />
+<svelte:window
+    onkeydown={handleKeyDown}
+    onkeydowncapture={(e) => (shift = e.shiftKey)}
+    onkeyupcapture={(e) => (shift = e.shiftKey)}
+    onpointermovecapture={(e) => (shift = e.shiftKey)}
+    onblur={() => (shift = false)}
+/>
 
 {#snippet line({ start, end }: Segment, stroke: string, width: number)}
     <line
@@ -415,6 +428,7 @@
         >
             {#each editor.view.components as component (component.id)}
                 {const { id, bounds } = $derived(component)}
+                {const bits = $derived(toggleableBits(component).length)}
                 <g
                     data-component={id}
                     class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
@@ -429,6 +443,18 @@
                         fill="transparent"
                     />
                     {@render body(component)}
+                    {#each bitCells(bits, bounds.max.x - bounds.min.x) as cell, bit (bit)}
+                        <rect
+                            data-bit={bit}
+                            x={(bounds.min.x + cell.x) * GRID_SIZE}
+                            y={(bounds.min.y + cell.y) * GRID_SIZE}
+                            width={cell.width * GRID_SIZE}
+                            height={cell.height * GRID_SIZE}
+                            fill="transparent"
+                            class={[shift && !editor.placing && "cursor-pointer"]}
+                            onpointerdown={(e) => handleBitDown(e, id, bit)}
+                        />
+                    {/each}
                 </g>
             {/each}
 

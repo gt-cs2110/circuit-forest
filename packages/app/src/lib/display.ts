@@ -1,4 +1,4 @@
-import type { CircuitView, ComponentProps, Point } from "circuitsim-wasm";
+import type { CircuitView, ComponentProps, ComponentView, Point } from "circuitsim-wasm";
 
 export function valueColor(value: string) {
     if (value.includes("X")) return "var(--color-wire-error)";
@@ -18,6 +18,23 @@ export function typeName(props: ComponentProps) {
         default:
             return props.type;
     }
+}
+
+/** The bits of a component which can be toggled on the canvas. */
+export function toggleableBits({ spec: { props } }: ComponentView) {
+    return props.type === "Constant" ? props.value : "";
+}
+
+/** Where each bit of a value is displayed in a component, in grid units. */
+export function bitCells(count: number, componentWidth: number) {
+    const width = count > 1 ? 1 : 2;
+    const perRow = componentWidth / width;
+    return Array.from({ length: count }, (_, i) => ({
+        x: (i % perRow) * width,
+        y: Math.floor(i / perRow) * 2,
+        width,
+        height: 2,
+    }));
 }
 
 /** Whether a component displays its label as its content instead of next to it. */

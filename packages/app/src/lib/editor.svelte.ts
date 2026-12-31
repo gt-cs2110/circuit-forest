@@ -15,6 +15,7 @@ import {
 } from "circuitsim-wasm";
 import { confirm } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
+import { toggleableBits } from "./display";
 import { openFile, saveFile } from "./files";
 import { add, keepOnCanvas, minPoint, wireId, type WireId } from "./geometry";
 import { withBitsize } from "./palette";
@@ -204,6 +205,21 @@ class Editor {
             spec: pushOntoCanvas(update(spec)),
         }));
         return this.#edit(() => this.#project.updateComponents(this.circuit.id, updates));
+    }
+    /** Flips a bit of a constant. */
+    toggleBit(id: ComponentId, bit: number) {
+        const component = this.view.components.find((c) => c.id === id);
+        if (!component) return;
+        const { spec } = component;
+        const bits = toggleableBits(component);
+        const value = bits.slice(0, bit) + (bits[bit] === "1" ? "0" : "1") + bits.slice(bit + 1);
+
+        if (spec.props.type === "Constant") {
+            const props = { ...spec.props, value };
+            this.#edit(() =>
+                this.#project.updateComponents(this.circuit.id, [{ id, spec: { ...spec, props } }]),
+            );
+        }
     }
     updateSelectedProps(update: (props: ComponentProps) => ComponentProps) {
         return this.updateSelected((spec) => ({ ...spec, props: update(spec.props) }));
