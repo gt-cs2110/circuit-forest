@@ -1,6 +1,10 @@
 @import "tailwindcss";
 
 @theme {
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+    /* disable ligatures */
+    --font-mono--font-feature-settings: "calt" 0;
+
     --text-xxs: 0.625rem;
 
     --color-foreground: var(--foreground);

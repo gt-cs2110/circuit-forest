@@ -26,6 +26,9 @@
     "bundle": {
         "active": true,
         "targets": "all",
-        "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"]
+        "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
+        "resources": {
+            "../../../node_modules/@fontsource/jetbrains-mono/LICENSE": "licenses/JetBrainsMono.txt"
+        }
     }
 }
