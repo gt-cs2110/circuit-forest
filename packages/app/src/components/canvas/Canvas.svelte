@@ -439,11 +439,42 @@
         if (isTextField(document.activeElement)) document.activeElement.select();
         else if (!gesture && !editor.placing) editor.selectAll();
     }
+    function handleEditLabel() {
+        if (gesture || editor.placing) return;
+        commitFocused();
+        editingId = findEditable()?.id ?? null;
+    }
+    function handleFlip() {
+        if (gesture) return;
+        commitFocused();
+        editor.flip();
+    }
+    function handleOrient(orientation: Orientation) {
+        if (gesture) return;
+        commitFocused();
+        editor.orient(orientation);
+    }
+    function handleNudge(direction: Orientation) {
+        if (gesture || editor.placing) return;
+        commitFocused();
+        nudge(direction);
+        finishNudge();
+    }
     onMount(() =>
         onMenu({
             duplicate: handleDuplicate,
             delete: handleDelete,
             "select-all": handleSelectAll,
+            "edit-label": handleEditLabel,
+            flip: handleFlip,
+            "orient-north": () => handleOrient("North"),
+            "orient-south": () => handleOrient("South"),
+            "orient-west": () => handleOrient("West"),
+            "orient-east": () => handleOrient("East"),
+            "nudge-north": () => handleNudge("North"),
+            "nudge-south": () => handleNudge("South"),
+            "nudge-west": () => handleNudge("West"),
+            "nudge-east": () => handleNudge("East"),
             "zoom-in": zoomIn,
             "zoom-out": zoomOut,
             "zoom-reset": zoomReset,

@@ -25,6 +25,25 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
     let search = item("search", "Search Components", Some("CmdOrCtrl+F"))?;
 
+    // The frontend handles the keys for these. As shortcuts here, they would take arrow keys from
+    // other controls and run twice.
+    let edit_label = item("edit-label", "Edit Label", None)?;
+    let flip = item("flip", "Flip", None)?;
+    let create_directions = |action: &str, text: &str| {
+        let direction = |id: &str, text: &str| item(&format!("{action}-{id}"), text, None);
+        Submenu::with_items(
+            app,
+            text,
+            true,
+            &[
+                &direction("north", "Up")?,
+                &direction("south", "Down")?,
+                &direction("west", "Left")?,
+                &direction("east", "Right")?,
+            ],
+        )
+    };
+
     let new_circuit = item("new-circuit", "New Circuit", Some("CmdOrCtrl+T"))?;
     let duplicate_circuit = item("duplicate-circuit", "Duplicate Circuit", None)?;
     let delete_circuit = item("delete-circuit", "Delete Circuit", None)?;
@@ -79,6 +98,11 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &duplicate,
             &delete,
             &select_all,
+            &separator,
+            &edit_label,
+            &flip,
+            &create_directions("orient", "Orientation")?,
+            &create_directions("nudge", "Nudge")?,
             &separator,
             &search,
         ],

@@ -1,7 +1,11 @@
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { Orientation } from "circuitsim-wasm";
 
 export type MenuAction =
+    | `${"orient" | "nudge"}-${Lowercase<Orientation>}`
+    | "edit-label"
+    | "flip"
     | "open"
     | "save"
     | "save-as"
