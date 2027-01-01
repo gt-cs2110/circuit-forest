@@ -34,6 +34,7 @@
 </script>
 
 <svelte:window
+    onfocusout={() => editor.commit()}
     oncontextmenu={(e) => {
         if (!isTextField(e.target)) e.preventDefault();
     }}

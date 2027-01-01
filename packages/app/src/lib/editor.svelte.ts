@@ -22,6 +22,7 @@ import { confirm, message } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
 import { probeBounds, toggleableBits, type Signal } from "./display";
 import { openFile, saveFile } from "./files";
+import { isTextField } from "./focus";
 import { add, keepOnCanvas, minPoint, wireId, type WireId } from "./geometry";
 import { withBitsize } from "./palette";
 
@@ -170,8 +171,7 @@ class Editor {
         this.view = this.#project.view(id);
         this.meshes = this.#project.simulate(id);
         this.viewport = viewport;
-        this.canUndo = this.#project.canUndo();
-        this.canRedo = this.#project.canRedo();
+        this.#updateHistory();
 
         // Undoing can remove components which are still selected.
         const components = new Set(this.view.components.map((c) => c.id));
@@ -241,12 +241,22 @@ class Editor {
             this.showError(e);
             return false;
         }
-        this.#project.commit();
+        // Everything typed in a field is committed together when leaving it
+        // Avoids a billion commits from happening while editing labels
+        if (!isTextField(document.activeElement)) this.#project.commit();
         this.dirty = true;
         this.show(this.circuit.id);
         return true;
     }
 
+    commit() {
+        this.#project.commit();
+        this.#updateHistory();
+    }
+    #updateHistory() {
+        this.canUndo = this.#project.canUndo();
+        this.canRedo = this.#project.canRedo();
+    }
     undo() {
         if (this.canUndo) this.#travel(() => this.#project.undo());
     }
