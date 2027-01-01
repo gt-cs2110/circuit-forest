@@ -18,7 +18,7 @@ import {
     type Point,
     type Segment,
 } from "circuitsim-wasm";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, message } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
 import { probeBounds, toggleableBits, type Signal } from "./display";
 import { openFile, saveFile } from "./files";
@@ -63,6 +63,7 @@ class Editor {
     #project: Project;
     #viewports = new Map<CircuitId, Viewport>();
     #path: string | null = null;
+    #leaving = false;
     #errorTimeout: ReturnType<typeof setTimeout> | undefined;
 
     circuits = $state.raw<CircuitInfo[]>([]);
@@ -70,6 +71,8 @@ class Editor {
     view = $state.raw<CircuitView>({ components: [], wires: [] });
     meshes = $state.raw<Meshes>(new Map());
     viewport = $state.raw(new Viewport());
+    isEmpty = $derived(this.view.components.length + this.view.wires.length === 0);
+    hasMultipleCircuits = $derived(this.circuits.length > 1);
 
     /** The components and wires being placed, either from the palette or by pasting. */
     placing = $state.raw<NewItems | null>(null);
@@ -85,6 +88,24 @@ class Editor {
     selectedWires = $derived(
         this.view.wires.map((w) => w.segment).filter((s) => this.viewport.wires.has(wireId(s))),
     );
+    hasSelection = $derived(this.selectedComponents.length + this.selectedWires.length > 0);
+    /** What's being placed, or the selection if nothing is. */
+    activeSpecs = $derived(this.placing?.components ?? this.selectedComponents.map((c) => c.spec));
+
+    // What can be done right now, which the menu bar also shows
+    canEditSelection = $derived(this.hasSelection && !this.placing);
+    canSelectAll = $derived(!this.isEmpty && !this.placing);
+    canOrient = $derived(this.activeSpecs.some((s) => "orientation" in s.props));
+    canFlip = $derived(this.activeSpecs.some((s) => "handedness" in s.props));
+    /** The component whose label can be edited, which has to be the only thing selected. */
+    editable = $derived(
+        this.canEditSelection &&
+            this.selectedComponents.length === 1 &&
+            this.selectedWires.length === 0
+            ? this.selectedComponents[0]
+            : undefined,
+    );
+
     selectedMin = $derived(
         minPoint([
             ...this.selectedComponents.flatMap(({ bounds, ports }) => [
@@ -153,11 +174,34 @@ class Editor {
         }
     }
 
+    /** Switches to the circuit some number of tabs away, wrapping around at the ends. */
+    showAdjacent(step: number) {
+        const index = this.circuits.findIndex((c) => c.id === this.circuit.id);
+        this.show(this.circuits.at((index + step) % this.circuits.length)!.id);
+    }
     addCircuit() {
         this.#edit(() => this.show(this.#project.addCircuit()));
     }
-    renameCircuit(name: string) {
-        return this.#edit(() => this.#project.renameCircuit(this.circuit.id, name));
+    renameCircuit(id: CircuitId, name: string) {
+        return this.#edit(() => this.#project.renameCircuit(id, name));
+    }
+    duplicateCircuit({ id, name }: CircuitInfo) {
+        const names = new Set(this.circuits.map((c) => c.name));
+        let copyName = `${name} Copy`;
+        for (let n = 2; names.has(copyName); n++) copyName = `${name} Copy ${n}`;
+
+        const index = this.circuits.findIndex((c) => c.id === id);
+        this.#edit(() => {
+            const { components, wires } = this.#project.view(id);
+            const copy = this.#project.addCircuit();
+            this.#project.renameCircuit(copy, copyName);
+            this.#project.moveCircuit(copy, index + 1);
+            this.#project.addItems(copy, {
+                components: components.map((c) => c.spec),
+                wires: wires.map((w) => w.segment),
+            });
+            this.show(copy);
+        });
     }
     moveCircuit(id: CircuitId, index: number) {
         if (this.circuits[index]?.id === id) return;
@@ -195,8 +239,13 @@ class Editor {
         return { components: [...this.viewport.components], wires: this.selectedWires };
     }
 
-    /** Adds what's being placed, moved by an offset, and selects it. */
-    place(offset: Point) {
+    selectAll() {
+        for (const { id } of this.view.components) this.viewport.components.add(id);
+        for (const { segment } of this.view.wires) this.viewport.wires.add(wireId(segment));
+    }
+
+    /** Adds what's being placed, moved by an offset, and selects it. `keep` allows placing it again. */
+    place(offset: Point, keep = false) {
         const { placing } = this;
         if (!placing) return;
 
@@ -215,15 +264,20 @@ class Editor {
             this.viewport.clearSelection();
             for (const id of ids) this.viewport.components.add(id);
             for (const wire of wires) this.viewport.wires.add(wireId(wire));
-            this.placing = null;
+            if (!keep) this.placing = null;
         });
+    }
+    /** Starts placing a copy of the selection. */
+    duplicateSelected() {
+        if (!this.hasSelection) return;
+        const components = this.selectedComponents.map((c) => c.spec);
+        this.placing = { components, wires: this.selectedWires };
     }
     /** Converts the selection to text, or returns null if nothing is selected. */
     copySelected() {
-        const items = this.#selected;
-        if (items.components.length + items.wires.length === 0) return null;
+        if (!this.hasSelection) return null;
         try {
-            return this.#project.copyItems(this.circuit.id, items);
+            return this.#project.copyItems(this.circuit.id, this.#selected);
         } catch (e) {
             this.showError(e);
             return null;
@@ -258,9 +312,8 @@ class Editor {
         });
     }
     removeSelected() {
+        if (!this.hasSelection) return;
         const items = this.#selected;
-        if (items.components.length + items.wires.length === 0) return;
-
         this.#edit(() => {
             this.#project.removeItems(this.circuit.id, items);
             this.viewport.clearSelection();
@@ -304,11 +357,11 @@ class Editor {
         }
     }
     orient(orientation: Orientation) {
+        if (!this.canOrient) return;
         this.#updateActiveProps((p) => ("orientation" in p ? { ...p, orientation } : p));
     }
     flip() {
-        const components = this.placing?.components ?? this.selectedComponents.map((c) => c.spec);
-        const first = components.map((c) => c.props).find((p) => "handedness" in p);
+        const first = this.activeSpecs.map((c) => c.props).find((p) => "handedness" in p);
         if (!first) return;
         const handedness = opposite[first.handedness];
         this.#updateActiveProps((p) => ("handedness" in p ? { ...p, handedness } : p));
@@ -337,9 +390,33 @@ class Editor {
 
     // FILES
 
+    /** Offers to save any changes before they're lost. Returns whether it's fine to continue. */
+    async confirmLeave() {
+        if (!this.dirty) return true;
+        // Closing again shouldn't open another dialog
+        if (this.#leaving) return false;
+        this.#leaving = true;
+        try {
+            const buttons = { yes: "Save", no: "Don't Save", cancel: "Cancel" };
+            const choice = await message("Save changes to this project?", {
+                kind: "warning",
+                buttons,
+            });
+            if (choice === buttons.no) return true;
+            if (choice !== buttons.yes) return false;
+            await this.save();
+            // Saving can also be cancelled or fail
+            return !this.dirty;
+        } catch (e) {
+            this.showError(e);
+            return false;
+        } finally {
+            this.#leaving = false;
+        }
+    }
     async open() {
         try {
-            if (this.dirty && !(await confirm("Discard unsaved changes?"))) return;
+            if (!(await this.confirmLeave())) return;
             const file = await openFile();
             if (!file) return;
 
@@ -357,9 +434,10 @@ class Editor {
             this.showError(e);
         }
     }
-    async save() {
+    /** Saves to the current file, or to one the user selects if there isn't one or `choosePath` is set. */
+    async save(choosePath = false) {
         try {
-            const path = await saveFile(this.#project.toSim(), this.#path);
+            const path = await saveFile(this.#project.toSim(), this.#path, choosePath);
             if (path === null) return;
             this.#path = path;
             this.dirty = false;

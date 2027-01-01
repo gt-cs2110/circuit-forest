@@ -20,7 +20,7 @@
         toggleableBits,
     } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
-    import { commitFocused } from "@/lib/focus";
+    import { commitFocused, isTextField } from "@/lib/focus";
     import {
         add,
         boundsOf,
@@ -37,8 +37,8 @@
         wirePath,
         type WireId,
     } from "@/lib/geometry";
-    import { onMenu } from "@/lib/menu";
-    import { zoomBy, zoomScale, zoomTo } from "@/lib/zoom";
+    import { onMenu, showContextMenu } from "@/lib/menu";
+    import { zoomBy, zoomScale, zoomTo, zoomToFit } from "@/lib/zoom";
     import Combobox from "../fields/Combobox.svelte";
     import LiveTextarea from "../fields/LiveTextarea.svelte";
     import ComponentShape from "./ComponentShape.svelte";
@@ -48,6 +48,8 @@
         | { type: "pan"; grab: Point }
         | { type: "marquee"; start: Point; end: Point }
         | { type: "move"; start: Point; delta: Point }
+        /** active until shift is released */
+        | { type: "nudge"; delta: Point }
         | {
               type: "wire";
               start: Point;
@@ -71,7 +73,7 @@
     let inspected = $state.raw<{ target: Target; position: Point } | null>(null);
 
     let editingId = $state.raw<ComponentId | null>(null);
-    /** The text component or tunnel being edited on the canvas. */
+    /** The component whose label is being edited on the canvas. */
     const editing = $derived(editor.view.components.find((c) => c.id === editingId));
 
     const scale = $derived(zoomScale(editor.zoomLevel));
@@ -84,7 +86,9 @@
         y: (p.y - offset.y) / cell - 0.5,
     });
 
-    const delta = $derived(gesture?.type === "move" ? gesture.delta : null);
+    const delta = $derived(
+        gesture?.type === "move" || gesture?.type === "nudge" ? gesture.delta : null,
+    );
     const newWires = $derived(
         gesture?.type === "wire"
             ? wirePath(gesture.start, gesture.end, gesture.horizontalFirst)
@@ -155,6 +159,9 @@
         const rect = container.getBoundingClientRect();
         return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     }
+    const isMac = navigator.userAgent.includes("Mac");
+    /** Whether this opens a context menu. Control-clicking does on macOS. */
+    const isSecondary = (e: MouseEvent) => e.button === 2 || (isMac && e.button === 0 && e.ctrlKey);
     const isAdditive = (e: MouseEvent) => e.shiftKey || e.metaKey || e.ctrlKey;
 
     function startGesture(e: PointerEvent, next: Gesture) {
@@ -170,7 +177,7 @@
         commitFocused();
         inspected = null;
 
-        if (gesture) {
+        if (gesture || isSecondary(e)) {
             e.stopPropagation();
         } else if (e.button === 1 || (e.button === 0 && e.metaKey && e.target === container)) {
             e.stopPropagation();
@@ -180,7 +187,7 @@
             e.stopPropagation();
         } else if (placingOffset) {
             e.stopPropagation();
-            editor.place(placingOffset);
+            editor.place(placingOffset, e.shiftKey);
         }
     }
     function handlePointerDown(e: PointerEvent) {
@@ -241,10 +248,19 @@
         else startMove(e);
     }
 
+    /** Where a label outside of its component is attached in pixels at 100% zoom. */
+    function labelAnchor(location: Orientation, { min, max }: Bounds): Point {
+        const { x, y } = directions[location];
+        return {
+            x: ((min.x + max.x + x * (max.x - min.x)) / 2) * GRID_SIZE + x * LABEL_GAP,
+            y: ((min.y + max.y + y * (max.y - min.y)) / 2) * GRID_SIZE + y * LABEL_GAP,
+        };
+    }
     function setLabel(label: string) {
         editor.updateSelected((s) => ({ ...s, label }));
     }
     function handleDoubleClick(e: MouseEvent) {
+        if (editor.placing) return;
         // The target is always the container since gestures capture the pointer
         const id = document
             .elementFromPoint(e.clientX, e.clientY)
@@ -255,6 +271,47 @@
         editor.viewport.clearSelection();
         editor.viewport.components.add(component.id);
         editingId = component.id;
+    }
+    function selectWire(id: WireId) {
+        if (editor.viewport.wires.has(id)) return;
+        editor.viewport.clearSelection();
+        editor.viewport.wires.add(id);
+    }
+    /** What was right-clicked is already selected by the time this runs. */
+    function handleContextMenu(e: MouseEvent) {
+        // Text fields have their own menu
+        if (isTextField(e.target)) return;
+        e.preventDefault();
+        if (gesture || editor.placing) {
+            gesture = null;
+            editor.placing = null;
+            return;
+        }
+        if (e.target === container) editor.viewport.clearSelection();
+
+        if (!editor.hasSelection) {
+            const selectAll = { text: "Select All", action: () => editor.selectAll() };
+            showContextMenu([{ item: "Paste" }, { item: "Separator" }, selectAll]).catch((e) =>
+                editor.showError(e),
+            );
+            return;
+        }
+
+        const { editable } = editor;
+        const type = editable?.spec.props.type;
+        const edit = {
+            text: type === "Tunnel" ? "Edit Name" : type === "Text" ? "Edit Text" : "Edit Label",
+            action: () => (editingId = editable?.id ?? null),
+        };
+        showContextMenu([
+            ...(editable ? [edit, { item: "Separator" } as const] : []),
+            { item: "Cut" },
+            { item: "Copy" },
+            { item: "Paste" },
+            { text: "Duplicate", action: () => editor.duplicateSelected() },
+            { item: "Separator" },
+            { text: "Delete", action: () => editor.removeSelected() },
+        ]).catch((e) => editor.showError(e));
     }
 
     function handlePointerMove(e: PointerEvent) {
@@ -351,18 +408,77 @@
     const zoomIn = () => zoomBy(1, pointer ?? undefined);
     const zoomOut = () => zoomBy(-1, pointer ?? undefined);
     const zoomReset = () => zoomTo(0, pointer ?? undefined);
-    onMount(() => onMenu({ "zoom-in": zoomIn, "zoom-out": zoomOut, "zoom-reset": zoomReset }));
-
-    function isTyping({ target }: Event) {
-        return (
-            target instanceof HTMLTextAreaElement ||
-            (target instanceof HTMLInputElement &&
-                !["range", "checkbox", "radio"].includes(target.type))
-        );
+    function zoomFit() {
+        const items = container.querySelectorAll<SVGGElement>("[data-component], [data-wire]");
+        if (items.length === 0) return;
+        const boxes = [...items].map((item) => item.getBBox());
+        zoomToFit({
+            min: minPoint(boxes),
+            max: maxPoint(boxes.map((b) => ({ x: b.x + b.width, y: b.y + b.height }))),
+        });
     }
+
+    // `gesture` is checked here since shortcuts can still be used while dragging
+    function handleDuplicate() {
+        if (gesture || !editor.canEditSelection) return;
+        commitFocused();
+        editor.duplicateSelected();
+    }
+    function handleDelete() {
+        // This is deprecated, but nothing else can delete text in a way that can be undone
+        if (isTextField(document.activeElement)) document.execCommand("delete");
+        else if (!gesture && editor.canEditSelection) editor.removeSelected();
+    }
+    function handleSelectAll() {
+        if (isTextField(document.activeElement)) document.activeElement.select();
+        else if (!gesture && editor.canSelectAll) editor.selectAll();
+    }
+    function handleEditLabel() {
+        if (gesture || !editor.editable) return;
+        commitFocused();
+        editingId = editor.editable.id;
+    }
+    function handleFlip() {
+        if (gesture) return;
+        commitFocused();
+        editor.flip();
+    }
+    function handleOrient(orientation: Orientation) {
+        if (gesture) return;
+        commitFocused();
+        editor.orient(orientation);
+    }
+    function handleNudge(direction: Orientation) {
+        if (gesture) return;
+        commitFocused();
+        nudge(direction);
+        finishNudge();
+    }
+    onMount(() =>
+        onMenu({
+            duplicate: handleDuplicate,
+            delete: handleDelete,
+            "select-all": handleSelectAll,
+            "edit-label": handleEditLabel,
+            flip: handleFlip,
+            "orient-north": () => handleOrient("North"),
+            "orient-south": () => handleOrient("South"),
+            "orient-west": () => handleOrient("West"),
+            "orient-east": () => handleOrient("East"),
+            "nudge-north": () => handleNudge("North"),
+            "nudge-south": () => handleNudge("South"),
+            "nudge-west": () => handleNudge("West"),
+            "nudge-east": () => handleNudge("East"),
+            "zoom-in": zoomIn,
+            "zoom-out": zoomOut,
+            "zoom-reset": zoomReset,
+            "zoom-fit": zoomFit,
+        }),
+    );
+
     /** Returns whether anything was copied. */
     function handleCopy(e: ClipboardEvent) {
-        if (isTyping(e) || gesture) return false;
+        if (isTextField(e.target) || gesture) return false;
         const text = editor.copySelected();
         if (text === null) return false;
         e.preventDefault();
@@ -373,13 +489,27 @@
         if (!editor.placing && handleCopy(e)) editor.removeSelected();
     }
     function handlePaste(e: ClipboardEvent) {
-        if (isTyping(e) || gesture) return;
+        if (isTextField(e.target) || gesture) return;
         e.preventDefault();
         editor.paste(e.clipboardData?.getData("text/plain") ?? "");
     }
 
+    /** Moves the selection once at the end so that it doesn't merge with wires along the way. */
+    function nudge(direction: Orientation) {
+        if (!editor.canEditSelection) return;
+        const moved = add(delta ?? { x: 0, y: 0 }, directions[direction]);
+        gesture = { type: "nudge", delta: keepOnCanvas(moved, editor.selectedMin) };
+    }
+    function finishNudge() {
+        if (gesture?.type !== "nudge") return;
+        const { delta } = gesture;
+        gesture = null;
+        editor.moveSelected(delta);
+    }
+
     function handleKeyDown(e: KeyboardEvent) {
         if (e.metaKey || e.ctrlKey) {
+            finishNudge();
             // The native menu has its own shortcuts for the rest
             if (e.key === "+") {
                 e.preventDefault();
@@ -387,17 +517,31 @@
             }
             return;
         }
-        if (e.altKey || e.defaultPrevented || isTyping(e)) return;
+        if (e.altKey || e.defaultPrevented || isTextField(e.target)) return;
 
         if (e.key === "Escape") {
             if (gesture) gesture = null;
             else if (editor.placing) editor.placing = null;
             else if (inspected) inspected = null;
             else editor.viewport.clearSelection();
+        } else if (gesture && gesture.type !== "nudge") {
+            return;
+        } else if (e.key in arrows && e.shiftKey && !editor.placing) {
+            // Shift can also be held to keep placing, where arrows orient instead
+            if (e.target instanceof HTMLInputElement && e.target.type === "radio") return;
+            e.preventDefault();
+            nudge(arrows[e.key]);
         } else if (gesture) {
             return;
+        } else if (e.key === "Enter") {
+            // Buttons are pressed with enter, and holding it would also affect the text
+            if (e.repeat || e.target instanceof HTMLButtonElement) return;
+            const { editable } = editor;
+            if (!editable) return;
+            e.preventDefault();
+            editingId = editable.id;
         } else if (e.key === "Backspace" || e.key === "Delete") {
-            if (!editor.placing) editor.removeSelected();
+            if (editor.canEditSelection) editor.removeSelected();
         } else if (e.key in arrows) {
             if (e.target instanceof HTMLInputElement && e.target.type === "radio") return;
             e.preventDefault();
@@ -410,13 +554,18 @@
 
 <svelte:window
     onkeydown={handleKeyDown}
+    onkeyup={(e) => e.key === "Shift" && finishNudge()}
+    onpointerdowncapture={finishNudge}
     oncopy={handleCopy}
     oncut={handleCut}
     onpaste={handlePaste}
     onkeydowncapture={(e) => (shift = e.shiftKey)}
     onkeyupcapture={(e) => (shift = e.shiftKey)}
     onpointermovecapture={(e) => (shift = e.shiftKey)}
-    onblur={() => (shift = false)}
+    onblur={() => {
+        shift = false;
+        finishNudge();
+    }}
 />
 
 {#snippet line({ start, end }: Segment, stroke: string, width: number)}
@@ -431,14 +580,14 @@
     />
 {/snippet}
 
-{#snippet label(content: string, location: Orientation, { min, max }: Bounds)}
-    {const { x, y } = $derived(directions[location])}
+{#snippet label(content: string, location: Orientation, bounds: Bounds)}
+    {const { x, y } = $derived(labelAnchor(location, bounds))}
     <text
-        x={((min.x + max.x + x * (max.x - min.x)) / 2) * GRID_SIZE + x * LABEL_GAP}
-        y={((min.y + max.y + y * (max.y - min.y)) / 2) * GRID_SIZE + y * LABEL_GAP}
+        {x}
+        {y}
         text-anchor={{ North: "middle", South: "middle", East: "start", West: "end" }[location]}
         class={[
-            "pointer-events-none fill-foreground font-mono text-xs select-none",
+            "pointer-events-none fill-foreground font-mono text-xs whitespace-pre select-none",
             {
                 North: "",
                 South: "translate-y-[1cap]",
@@ -451,9 +600,11 @@
     </text>
 {/snippet}
 
-{#snippet body(component: Omit<ComponentView, "id">, editing = false)}
-    {const { spec, ports } = $derived(component)}
-    {const bounds = $derived(editor.displayBounds(component))}
+{#snippet body(
+    { spec, ports }: Pick<ComponentView, "spec" | "ports">,
+    bounds: Bounds,
+    editing = false,
+)}
     <g transform="translate({bounds.min.x * GRID_SIZE} {bounds.min.y * GRID_SIZE})">
         <ComponentShape
             props={spec.props}
@@ -475,7 +626,7 @@
     bind:clientHeight={editor.canvasSize.height}
     data-testid="canvas"
     class={[
-        "relative min-h-0 flex-1 touch-none overflow-hidden bg-canvas-background",
+        "relative min-h-0 flex-1 touch-none overflow-clip bg-canvas-background",
         gesture?.type === "pan" && "cursor-grabbing",
     ]}
     onpointerovercapture={() => (hovered = null)}
@@ -486,6 +637,7 @@
     onpointercancel={() => (gesture = null)}
     onpointerleave={() => (pointer = null)}
     ondblclick={handleDoubleClick}
+    oncontextmenu={handleContextMenu}
     onwheel={handleWheel}
 >
     <svg class="pointer-events-none absolute inset-0 size-full">
@@ -523,6 +675,7 @@
                     data-component={id}
                     class={[delta && editor.viewport.components.has(id) && "opacity-50"]}
                     onpointerdown={(e) => handleComponentDown(e, id)}
+                    oncontextmenu={() => selectComponent(id, false)}
                 >
                     <!-- rectangular hitbox -->
                     <rect
@@ -532,7 +685,7 @@
                         height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
                         fill="transparent"
                     />
-                    {@render body(component, id === editingId)}
+                    {@render body(component, bounds, id === editingId)}
                     {#each bitCells(bits, bounds.max.x - bounds.min.x) as cell, bit (bit)}
                         <rect
                             data-bit={bit}
@@ -560,7 +713,7 @@
                             : undefined
                     }
                 >
-                    {#if moved}{@render body(component)}{/if}
+                    {#if moved}{@render body(component, bounds)}{/if}
                     {#if selected}
                         <rect
                             x={bounds.min.x * GRID_SIZE}
@@ -597,6 +750,7 @@
                             stroke-width="4"
                             class={[shift && !editor.placing && "cursor-pointer"]}
                             onpointerdown={(e) => handlePortDown(e, id, position)}
+                            oncontextmenu={() => selectComponent(id, false)}
                             onpointerover={() => (hovered = { port: position })}
                         />
                     {/each}
@@ -623,6 +777,7 @@
                     data-wire={wireId(segment)}
                     class={[moved && "opacity-50", shift && !editor.placing && "cursor-pointer"]}
                     onpointerdown={(e) => handleWireDown(e, segment)}
+                    oncontextmenu={() => selectWire(wireId(segment))}
                     onpointerover={() => (hovered = { wire: wireId(segment) })}
                 >
                     {@render line(segment, color, width)}
@@ -703,7 +858,7 @@
                         GRID_SIZE})"
                     >
                         {#each placingComponents as component, i (i)}
-                            {@render body(component)}
+                            {@render body(component, component.bounds)}
                         {/each}
                         {#each placingComponents.flatMap((c) => c.ports) as { position }, i (i)}
                             <circle
@@ -763,7 +918,11 @@
                 "
                 onpointerdown={(e) => e.stopPropagation()}
                 onkeydown={(e) => {
-                    if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
+                    if (e.isComposing || (e.key === "Enter" && e.shiftKey)) return;
+                    if (e.key !== "Enter" && e.key !== "Escape") return;
+                    e.preventDefault();
+                    // The enter that started this could still be held
+                    if (!e.repeat) e.currentTarget.blur();
                 }}
                 onblur={() => (editingId = null)}
                 {@attach (field) => {
@@ -784,6 +943,46 @@
                     oninput={(e) => setLabel(e.currentTarget.value)}
                     onblur={() => (editingId = null)}
                     {@attach (field) => field.focus()}
+                />
+            </div>
+        {:else}
+            {const { x, y } = $derived(
+                labelAnchor(spec.labelLocation, editor.displayBounds(editing)),
+            )}
+            <div
+                class={[
+                    "absolute font-mono",
+                    {
+                        North: "-translate-x-1/2 translate-y-[calc(-50%-0.5cap)] text-center",
+                        South: "-translate-x-1/2 translate-y-[calc(-50%+0.5cap)] text-center",
+                        East: "-translate-y-1/2 text-left",
+                        West: "-translate-x-full -translate-y-1/2 text-right",
+                    }[spec.labelLocation],
+                ]}
+                style:left="{offset.x + cell / 2 + x * scale}px"
+                style:top="{offset.y + cell / 2 + y * scale}px"
+                style:font-size="{12 * scale}px"
+                onpointerdown={(e) => e.stopPropagation()}
+            >
+                <!-- This sizes the field to its text. The space keeps it from collapsing when empty. -->
+                <span class="invisible whitespace-pre">{label || " "}</span>
+                <input
+                    type="text"
+                    aria-label="Edit label"
+                    value={label}
+                    autocomplete="off"
+                    spellcheck={false}
+                    class="absolute inset-y-0 left-[-1ch] w-[calc(100%+2ch)] px-[1ch] [text-align:inherit] text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-transparent"
+                    oninput={(e) => setLabel(e.currentTarget.value)}
+                    onkeydown={(e) => {
+                        if (e.isComposing || e.repeat) return;
+                        if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                    }}
+                    onblur={() => {
+                        if (label !== label.trim()) setLabel(label.trim());
+                        editingId = null;
+                    }}
+                    {@attach (field) => field.select()}
                 />
             </div>
         {/if}

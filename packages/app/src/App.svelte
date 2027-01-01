@@ -1,23 +1,45 @@
 <script lang="ts">
+    import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
     import Canvas from "./components/canvas/Canvas.svelte";
+    import MenuState from "./components/MenuState.svelte";
     import Sidebar from "./components/layout/Sidebar.svelte";
     import Palette from "./components/panels/Palette.svelte";
     import Properties from "./components/panels/Properties.svelte";
     import StatusBar from "./components/panels/StatusBar.svelte";
     import Tabs from "./components/panels/Tabs.svelte";
     import { editor } from "./lib/editor.svelte";
-    import { commitFocused } from "./lib/focus";
+    import { commitFocused, isTextField } from "./lib/focus";
     import { onMenu } from "./lib/menu";
     import { flyAndScale } from "./lib/transitions";
 
-    function runFileAction(action: "open" | "save") {
+    function runFileAction(action: () => void) {
         commitFocused();
-        if (action === "open") editor.open();
-        else editor.save();
+        action();
     }
-    onMount(() => onMenu({ open: () => runFileAction("open"), save: () => runFileAction("save") }));
+    onMount(() =>
+        onMenu({
+            open: () => runFileAction(() => editor.open()),
+            save: () => runFileAction(() => editor.save()),
+            "save-as": () => runFileAction(() => editor.save(true)),
+        }),
+    );
+    onMount(() => {
+        const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
+            commitFocused();
+            if (!(await editor.confirmLeave())) e.preventDefault();
+        });
+        return () => void unlisten.then((f) => f());
+    });
 </script>
+
+<svelte:window
+    oncontextmenu={(e) => {
+        if (!isTextField(e.target)) e.preventDefault();
+    }}
+/>
+
+<MenuState />
 
 <div class="flex h-screen flex-col">
     <div class="flex min-h-0 flex-1">

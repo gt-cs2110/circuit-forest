@@ -8,3 +8,14 @@
 export function commitFocused() {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 }
+
+/** Whether an element is for typing text, which has its own shortcuts and context menu. */
+export function isTextField(
+    target: EventTarget | null,
+): target is HTMLInputElement | HTMLTextAreaElement {
+    return (
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLInputElement &&
+            !["range", "checkbox", "radio"].includes(target.type))
+    );
+}

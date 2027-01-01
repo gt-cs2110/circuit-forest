@@ -3,9 +3,10 @@
 
 //! Circuits themselves are handled in WebAssembly (see `packages/wasm`), so this just provides OS access for saving files and whatnot.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
 
 fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -17,22 +18,110 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let new_window = item("new-window", "New Window", Some("CmdOrCtrl+N"))?;
     let open = item("open", "Open...", Some("CmdOrCtrl+O"))?;
     let save = item("save", "Save", Some("CmdOrCtrl+S"))?;
+    let save_as = item("save-as", "Save As...", Some("CmdOrCtrl+Shift+S"))?;
+
+    let duplicate = item("duplicate", "Duplicate", Some("CmdOrCtrl+D"))?;
+    // The predefined items only affect text, so the frontend handles these.
+    let delete = item("delete", "Delete", None)?;
+    let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
+    let search = item("search", "Search Components", Some("CmdOrCtrl+F"))?;
+
+    // The frontend handles the keys for these. As shortcuts here, they would take arrow keys from
+    // other controls and run twice.
+    let edit_label = item("edit-label", "Edit Label", None)?;
+    let flip = item("flip", "Flip", None)?;
+    let create_directions = |action: &str, text: &str| {
+        let direction = |id: &str, text: &str| item(&format!("{action}-{id}"), text, None);
+        Submenu::with_id_and_items(
+            app,
+            action,
+            text,
+            true,
+            &[
+                &direction("north", "Up")?,
+                &direction("south", "Down")?,
+                &direction("west", "Left")?,
+                &direction("east", "Right")?,
+            ],
+        )
+    };
+
+    let new_circuit = item("new-circuit", "New Circuit", Some("CmdOrCtrl+T"))?;
+    let duplicate_circuit = item("duplicate-circuit", "Duplicate Circuit", None)?;
+    let delete_circuit = item("delete-circuit", "Delete Circuit", None)?;
+    let next_circuit = item("next-circuit", "Next Circuit", Some("Ctrl+Tab"))?;
+    let previous_circuit = item(
+        "previous-circuit",
+        "Previous Circuit",
+        Some("Ctrl+Shift+Tab"),
+    )?;
 
     // These zoom the canvas. The whole interface has a separate setting in the app.
     let zoom_reset = item("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?;
     let zoom_in = item("zoom-in", "Zoom In", Some("CmdOrCtrl+="))?;
     let zoom_out = item("zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?;
+    let zoom_fit = item("zoom-fit", "Zoom to Fit", Some("CmdOrCtrl+9"))?;
 
     let create_file = |last: &dyn IsMenuItem<Wry>| {
-        let items: [&dyn IsMenuItem<Wry>; 6] =
-            [&new_window, &separator, &open, &save, &separator, last];
+        let items: [&dyn IsMenuItem<Wry>; 7] = [
+            &new_window,
+            &separator,
+            &open,
+            &save,
+            &save_as,
+            &separator,
+            last,
+        ];
         Submenu::with_items(app, "&File", true, &items)
     };
     let create_view = |fullscreen: &dyn IsMenuItem<Wry>| {
-        let items: [&dyn IsMenuItem<Wry>; 5] =
-            [&zoom_reset, &zoom_in, &zoom_out, &separator, fullscreen];
+        let items: [&dyn IsMenuItem<Wry>; 6] = [
+            &zoom_reset,
+            &zoom_in,
+            &zoom_out,
+            &zoom_fit,
+            &separator,
+            fullscreen,
+        ];
         Submenu::with_items(app, "&View", true, &items)
     };
+
+    let edit = Submenu::with_items(
+        app,
+        "&Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &separator,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &duplicate,
+            &delete,
+            &select_all,
+            &separator,
+            &edit_label,
+            &flip,
+            &create_directions("orient", "Orientation")?,
+            &create_directions("nudge", "Nudge")?,
+            &separator,
+            &search,
+        ],
+    )?;
+    let circuit = Submenu::with_items(
+        app,
+        "&Circuit",
+        true,
+        &[
+            &new_circuit,
+            &duplicate_circuit,
+            &delete_circuit,
+            &separator,
+            &next_circuit,
+            &previous_circuit,
+        ],
+    )?;
 
     #[cfg(target_os = "macos")]
     {
@@ -43,30 +132,26 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 1,
                 create_file(&PredefinedMenuItem::close_window(app, None)?)?,
             ),
+            (2, edit),
             (3, create_view(&PredefinedMenuItem::fullscreen(app, None)?)?),
         ] {
             menu.remove_at(position)?;
             menu.insert(&submenu, position)?;
+        }
+        menu.insert(&circuit, 3)?;
+
+        // The predefined item quits immediately, without asking to save changes.
+        let items = menu.items()?;
+        if let Some(app_menu) = items.first().and_then(|m| m.as_submenu()) {
+            let name = format!("Quit {}", app.package_info().name);
+            app_menu.remove_at(app_menu.items()?.len() - 1)?;
+            app_menu.append(&item("exit", &name, Some("Cmd+Q"))?)?;
         }
         Ok(menu)
     }
     // The predefined items for windows don't work on Linux, so those are handled below instead.
     #[cfg(not(target_os = "macos"))]
     {
-        let edit = Submenu::with_items(
-            app,
-            "&Edit",
-            true,
-            &[
-                &PredefinedMenuItem::undo(app, None)?,
-                &PredefinedMenuItem::redo(app, None)?,
-                &separator,
-                &PredefinedMenuItem::cut(app, None)?,
-                &PredefinedMenuItem::copy(app, None)?,
-                &PredefinedMenuItem::paste(app, None)?,
-                &PredefinedMenuItem::select_all(app, None)?,
-            ],
-        )?;
         let window = Submenu::with_items(
             app,
             "&Window",
@@ -80,7 +165,41 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )?;
         let file = create_file(&item("exit", "Exit", None)?)?;
         let view = create_view(&item("fullscreen", "Full Screen", Some("F11"))?)?;
-        Menu::with_items(app, &[&file, &edit, &view, &window])
+        Menu::with_items(app, &[&file, &edit, &circuit, &view, &window])
+    }
+}
+
+/// Enables or disables menu items by ID. Every window shares the same menu, so this only applies to
+/// the focused one.
+#[tauri::command]
+fn set_menu_enabled(window: WebviewWindow, enabled: HashMap<String, bool>) -> tauri::Result<()> {
+    fn update(items: Vec<MenuItemKind<Wry>>, enabled: &HashMap<String, bool>) -> tauri::Result<()> {
+        for item in items {
+            let value = enabled.get(item.id().as_ref());
+            match &item {
+                MenuItemKind::MenuItem(item) => {
+                    if let Some(&value) = value {
+                        item.set_enabled(value)?;
+                    }
+                }
+                MenuItemKind::Submenu(submenu) => {
+                    if let Some(&value) = value {
+                        submenu.set_enabled(value)?;
+                    }
+                    update(submenu.items()?, enabled)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    if !window.is_focused()? {
+        return Ok(());
+    }
+    match window.app_handle().menu() {
+        Some(menu) => update(menu.items()?, &enabled),
+        None => Ok(()),
     }
 }
 
@@ -97,6 +216,15 @@ fn open_window(app: &AppHandle) {
             eprintln!("failed to open window: {e}");
         }
     });
+}
+
+/// Quits by closing every window, so that each one can ask to save changes.
+fn close_windows(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if let Err(e) = window.close() {
+            eprintln!("failed to close {label}: {e}");
+        }
+    }
 }
 
 /// Handles menu items which apply to a single window.
@@ -116,9 +244,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![set_menu_enabled])
         .menu(create_menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "exit" => app.exit(0),
+            "exit" => close_windows(app),
             "new-window" => open_window(app),
             id => {
                 let windows = app.webview_windows();
