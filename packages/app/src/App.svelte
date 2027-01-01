@@ -24,6 +24,11 @@
             "save-as": () => runFileAction(() => editor.save(true)),
         }),
     );
+    $effect(() => {
+        getCurrentWindow()
+            .setTitle(`${editor.dirty ? "• " : ""}${editor.fileName} - CircuitSim`)
+            .catch((e) => editor.showError(e));
+    });
     onMount(() => {
         const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
             commitFocused();
@@ -34,6 +39,7 @@
 </script>
 
 <svelte:window
+    onfocusout={() => editor.commit()}
     oncontextmenu={(e) => {
         if (!isTextField(e.target)) e.preventDefault();
     }}

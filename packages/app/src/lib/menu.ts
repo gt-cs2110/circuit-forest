@@ -10,6 +10,8 @@ export type MenuAction =
     | "open"
     | "save"
     | "save-as"
+    | "undo"
+    | "redo"
     | "duplicate"
     | "delete"
     | "select-all"

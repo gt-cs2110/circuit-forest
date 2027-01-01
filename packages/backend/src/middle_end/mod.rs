@@ -18,6 +18,7 @@ use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, P
 use crate::middle_end::string_interner::StringInterner;
 use crate::middle_end::wire::{ValueFinalizer, Wire, WireSet};
 
+mod history;
 mod string_interner;
 #[cfg(feature="serde")]
 pub mod serialize;
@@ -43,9 +44,12 @@ type ComponentMap = SlotMap<ComponentKey, ComponentProps>;
 #[cfg_attr(feature="serde", derive(serde::Deserialize), serde(try_from = "serialize::CircuitFile"))]
 pub struct MiddleRepr {
     engine: CircuitForest,
+    /// This also contains circuits that were removed in the session
+    ///     which could be restored with the same key with an undo.
     physical: SecondaryMap<CircuitKey, CircuitArea>,
     /// The order circuits are displayed and saved in.
-    order: Vec<CircuitKey>
+    order: Vec<CircuitKey>,
+    history: history::History
 }
 impl std::fmt::Debug for MiddleRepr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -64,7 +68,12 @@ struct CircuitArea {
     name: String,
     components: ComponentMap,
     wires: WireSet,
-    tunnel_interner: StringInterner
+    tunnel_interner: StringInterner,
+    /// Changes since the last commit.
+    ///
+    /// Changes to wires are tracked by the wire set.
+    /// They are added to the `CircuitDelta` when a commit is made.
+    changes: history::CircuitDelta
 }
 impl std::fmt::Debug for CircuitArea {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -193,6 +202,7 @@ impl MiddleRepr {
             ..Default::default()
         };
         self.physical.insert(ck, area);
+        self.track_order();
         self.order.push(ck);
 
         ck
@@ -207,7 +217,7 @@ impl MiddleRepr {
     ///
     /// This fails if the name is empty or used by another circuit.
     pub fn rename_circuit(&mut self, key: CircuitKey, name: &str) -> Result<(), ReprEditErr> {
-        if !self.physical.contains_key(key) {
+        if !self.order.contains(&key) {
             return Err(ReprEditErr::CircuitDoesNotExist);
         }
         if name.is_empty() {
@@ -217,7 +227,9 @@ impl MiddleRepr {
             return Err(ReprEditErr::CircuitNameTaken(name.to_string()));
         }
 
-        self.physical[key].name = name.to_string();
+        let area = &mut self.physical[key];
+        area.track_name();
+        area.name = name.to_string();
         Ok(())
     }
 
@@ -229,6 +241,7 @@ impl MiddleRepr {
             .position(|&k| k == key)
             .ok_or(ReprEditErr::CircuitDoesNotExist)?;
 
+        self.track_order();
         self.order.remove(current);
         self.order.insert(index.min(self.order.len()), key);
         Ok(())
@@ -238,17 +251,16 @@ impl MiddleRepr {
     ///
     /// This fails if the circuit is used as a subcircuit in any other circuit.
     pub fn remove_circuit(&mut self, key: CircuitKey) -> Result<(), ReprEditErr> {
-        if !self.physical.contains_key(key) {
+        if !self.order.contains(&key) {
             return Err(ReprEditErr::CircuitDoesNotExist);
         }
 
-        if let Some((user, _)) = self.engine.graphs.iter().find(|&(_, g)| g.uses_subcircuit(key)) {
+        if let Some(&user) = self.order.iter().find(|&&k| self.engine.graphs[k].uses_subcircuit(key)) {
             let area_name = self.physical[user].name.clone();
             return Err(ReprEditErr::CircuitInUse(area_name));
         }
 
-        self.engine.remove_circuit(key);
-        self.physical.remove(key);
+        self.track_order();
         self.order.retain(|&k| k != key);
         Ok(())
     }
@@ -263,7 +275,7 @@ impl MiddleRepr {
     /// Tries to create a mutable view for a given subcircuit,
     /// returning None if the circuit does not exist.
     pub fn try_circuit(&mut self, key: CircuitKey) -> Option<MiddleCircuit<'_>> {
-        match self.physical.contains_key(key) {
+        match self.order.contains(&key) {
             true => Some(MiddleCircuit { repr: self, key }),
             false => None
         }
@@ -322,6 +334,13 @@ impl MiddleCircuit<'_> {
     fn construct_component(&self, args: AddComponentArgs<'_>) -> Result<ComponentProps, ReprEditErr> {
         let AddComponentArgs { inner, label, label_location, origin } = args;
         if let PhysicalComponentEnum::Subcircuit(sub) = inner {
+            // Reject pointing to deleted circuits
+            // Removed circuits can still use other removed circuits, but circuits
+            // in `order` should not
+            let order = &self.repr.order;
+            if order.contains(&self.key) && !order.contains(&sub.key()) {
+                return Err(ReprEditErr::CircuitDoesNotExist);
+            }
             check_subcircuit_loop(&self.repr.engine.graphs, self.key, sub.key())?;
         }
 
@@ -362,7 +381,7 @@ impl MiddleCircuit<'_> {
         }
     }
     fn add_component_ports(&mut self, key: ComponentKey) {
-        let CircuitArea { name: _, components, wires, tunnel_interner } = &mut circ!(self.physical);
+        let CircuitArea { components, wires, tunnel_interner, .. } = &mut circ!(self.physical);
 
         // Update engine:
         components[key].gate = components[key].inner.init_engine()
@@ -396,19 +415,25 @@ impl MiddleCircuit<'_> {
         }
     }
 
+    fn insert_component(&mut self, props: ComponentProps) -> ComponentKey {
+        let area = &mut circ!(self.physical);
+        let key = area.components.insert(props);
+        area.track_new_component(key);
+        self.add_component_ports(key);
+        key
+    }
+
     /// Adds a component to the circuit.
     /// 
     /// This takes the component, label, and location for the component.
     /// This returns [`ReprEditErr::ComponentOutOfBounds`] if it fails, which can occur if the component would be out of bounds. Otherwise, return the component key associated with added component.
     pub fn add_component(&mut self, args: AddComponentArgs<'_>) -> Result<ComponentKey, ReprEditErr> {
         let props = self.construct_component(args)?;
-        let key = circ!(self.physical).components.insert(props);
-        self.add_component_ports(key);
-        Ok(key)
+        Ok(self.insert_component(props))
     }
 
     fn remove_component_ports(&mut self, key: ComponentKey) -> Result<(), ReprEditErr> {
-        let CircuitArea { name: _, components, wires, tunnel_interner } = &mut circ!(self.physical);
+        let CircuitArea { components, wires, tunnel_interner, .. } = &mut circ!(self.physical);
 
         let props = components.get(key)
             .ok_or(ReprEditErr::ComponentDoesNotExist)?;
@@ -450,7 +475,9 @@ impl MiddleCircuit<'_> {
     pub fn remove_component(&mut self, key: ComponentKey) -> Result<(), ReprEditErr> {
         self.remove_component_ports(key)?;
 
-        circ!(self.physical).components.remove(key)
+        let area = &mut circ!(self.physical);
+        area.track_component(key);
+        area.components.detach(key)
             .expect("key to exist after removing ports");
 
         Ok(())
@@ -504,11 +531,7 @@ impl MiddleCircuit<'_> {
             self.add_wire(w);
         }
         let keys = components.into_iter()
-            .map(|props| {
-                let key = circ!(self.physical).components.insert(props);
-                self.add_component_ports(key);
-                key
-            })
+            .map(|props| self.insert_component(props))
             .collect();
         Ok(keys)
     }
@@ -558,7 +581,9 @@ impl MiddleCircuit<'_> {
             self.add_wire(w);
         }
         for (&k, props) in std::iter::zip(&keys, new_components) {
-            circ!(self.physical).components[k] = props;
+            let area = &mut circ!(self.physical);
+            area.track_component(k);
+            area.components[k] = props;
         }
         for k in keys {
             self.add_component_ports(k);
@@ -672,7 +697,7 @@ impl MiddleCircuit<'_> {
 #[cfg(test)]
 mod tests {
     use crate::bitarr;
-    use crate::middle_end::func::{Constant, Handedness, TriState};
+    use crate::middle_end::func::{Constant, Handedness, Subcircuit, TriState};
     use crate::middle_end::func::Pin;
     use crate::middle_end::func::Tunnel;
 
@@ -951,8 +976,10 @@ mod tests {
         repr.remove_circuit(a).unwrap();
         assert!(repr.try_circuit(a).is_none());
         assert!(matches!(repr.remove_circuit(a), Err(ReprEditErr::CircuitDoesNotExist)));
+        #[cfg(feature="serde")]
+        assert!(repr.copy_items(a, &[], &[]).is_err());
 
-        // Reuses A's slot, but should still be last:
+        // New circuits should always be last:
         repr.add_circuit("C");
         assert_eq!(circuit_names(&repr), ["B", "C"]);
     }
@@ -989,6 +1016,28 @@ mod tests {
         repr.rename_circuit(a, "A").unwrap();
         repr.rename_circuit(a, "C").unwrap();
         assert_eq!(circuit_names(&repr), ["C", "B"]);
+    }
+
+    #[test]
+    fn middle_repr_rejects_removed_subcircuits() {
+        let mut repr = MiddleRepr::new();
+        let [a, b] = ["A", "B"].map(|name| repr.add_circuit(name));
+        repr.clear_history();
+
+        let args = AddComponentArgs::unlabeled(Subcircuit::new(b), (10, 10));
+        repr.remove_circuit(b).unwrap();
+        repr.commit();
+
+        // B still exists internally because it can be restored:
+        assert!(matches!(repr.circuit(a).add_component(args), Err(ReprEditErr::CircuitDoesNotExist)));
+        repr.undo();
+        let component = repr.circuit(a).add_component(args).unwrap();
+        repr.circuit(a).remove_component(component).unwrap();
+        repr.remove_circuit(b).unwrap();
+
+        // B doesn't exist at all after this:
+        repr.clear_history();
+        assert!(matches!(repr.circuit(a).batch_add([args], []), Err(ReprEditErr::CircuitDoesNotExist)));
     }
 
     #[test]

@@ -419,6 +419,10 @@
     }
 
     // `gesture` is checked here since shortcuts can still be used while dragging
+    function handleHistory(action: "undo" | "redo") {
+        if (isTextField(document.activeElement)) document.execCommand(action);
+        else if (!gesture) editor[action]();
+    }
     function handleDuplicate() {
         if (gesture || !editor.canEditSelection) return;
         commitFocused();
@@ -456,6 +460,8 @@
     }
     onMount(() =>
         onMenu({
+            undo: () => handleHistory("undo"),
+            redo: () => handleHistory("redo"),
             duplicate: handleDuplicate,
             delete: handleDelete,
             "select-all": handleSelectAll,
@@ -514,6 +520,9 @@
             if (e.key === "+") {
                 e.preventDefault();
                 zoomIn();
+            } else if (e.key.toLowerCase() === "y" && (isMac ? e.metaKey : e.ctrlKey)) {
+                e.preventDefault();
+                handleHistory("redo");
             }
             return;
         }

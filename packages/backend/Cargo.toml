@@ -13,7 +13,7 @@ pathfinding = "4.18.2"
 rand = "0.10.5"
 serde = { version = "1.0.228", features = ["derive"], optional = true }
 serde_json = { version = "1.0.145", optional = true }
-slotmap = "1.0.7"
+slotmap = "1.1"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.18"
 tsify = { version = "0.5.8", default-features = false, features = ["js"], optional = true }

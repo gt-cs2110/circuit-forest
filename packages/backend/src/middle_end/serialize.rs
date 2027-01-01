@@ -191,8 +191,10 @@ impl super::MiddleRepr {
     /// [`MiddleRepr::read_items`]: super::MiddleRepr::read_items
     /// [`MiddleCircuit::batch_add`]: super::MiddleCircuit::batch_add
     pub fn copy_items(&self, circuit: CircuitKey, components: &[ComponentKey], wires: &[Wire]) -> Result<CircuitFile, SerdeError> {
-        let area = self.physical.get(circuit)
-            .ok_or(ReprEditErr::CircuitDoesNotExist)?;
+        if !self.order.contains(&circuit) {
+            return Err(ReprEditErr::CircuitDoesNotExist.into());
+        }
+        let area = &self.physical[circuit];
         let components = components.iter()
             .map(|&k| {
                 let props = area.components.get(k)
