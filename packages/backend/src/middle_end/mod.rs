@@ -299,9 +299,9 @@ impl ValueFinalizer for CircuitFinalizer<'_> {
         self.engine.join(into, keys);
     }
 
-    fn connect(&mut self, key: ValueKey, ports: &[wire::MeshKey]) {
-        let ports = ports.iter()
-            .filter_map(|&mk| mk.try_into().ok())
+    fn connect(&mut self, key: ValueKey, ports: impl IntoIterator<Item = wire::MeshKey>) {
+        let ports = ports.into_iter()
+            .filter_map(|mk| mk.try_into().ok())
             .filter_map(|(c, index)| Some(FunctionPort { gate: self.components.get(c)?.gate?, index }));
         self.engine.connect(key, ports);
     }
