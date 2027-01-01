@@ -17,6 +17,7 @@ use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, P
 use crate::middle_end::string_interner::StringInterner;
 use crate::middle_end::wire::{ValueFinalizer, Wire, WireSet};
 
+mod history;
 mod string_interner;
 #[cfg(feature="serde")]
 pub mod serialize;
@@ -46,7 +47,8 @@ pub struct MiddleRepr {
     ///     which could be restored with the same key with an undo.
     physical: SecondaryMap<CircuitKey, CircuitArea>,
     /// The order circuits are displayed and saved in.
-    order: Vec<CircuitKey>
+    order: Vec<CircuitKey>,
+    history: history::History
 }
 impl std::fmt::Debug for MiddleRepr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -65,7 +67,11 @@ struct CircuitArea {
     name: String,
     components: ComponentMap,
     wires: WireSet,
-    tunnel_interner: StringInterner
+    tunnel_interner: StringInterner,
+    /// Changes since the last commit.
+    ///
+    /// Changes to wires are tracked by the wire set.
+    changes: history::CircuitDelta
 }
 impl std::fmt::Debug for CircuitArea {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -190,6 +196,7 @@ impl MiddleRepr {
             ..Default::default()
         };
         self.physical.insert(ck, area);
+        self.track_order();
         self.order.push(ck);
 
         ck
@@ -214,7 +221,9 @@ impl MiddleRepr {
             return Err(ReprEditErr::CircuitNameTaken(name.to_string()));
         }
 
-        self.physical[key].name = name.to_string();
+        let area = &mut self.physical[key];
+        area.track_name();
+        area.name = name.to_string();
         Ok(())
     }
 
@@ -226,6 +235,7 @@ impl MiddleRepr {
             .position(|&k| k == key)
             .ok_or(ReprEditErr::CircuitDoesNotExist)?;
 
+        self.track_order();
         self.order.remove(current);
         self.order.insert(index.min(self.order.len()), key);
         Ok(())
@@ -244,6 +254,7 @@ impl MiddleRepr {
             return Err(ReprEditErr::CircuitInUse(area_name));
         }
 
+        self.track_order();
         self.order.retain(|&k| k != key);
         Ok(())
     }
@@ -353,7 +364,7 @@ impl MiddleCircuit<'_> {
         }
     }
     fn add_component_ports(&mut self, key: ComponentKey) {
-        let CircuitArea { name: _, components, wires, tunnel_interner } = &mut circ!(self.physical);
+        let CircuitArea { components, wires, tunnel_interner, .. } = &mut circ!(self.physical);
 
         // Update engine:
         components[key].gate = components[key].inner.init_engine()
@@ -384,19 +395,25 @@ impl MiddleCircuit<'_> {
         }
     }
 
+    fn insert_component(&mut self, props: ComponentProps) -> ComponentKey {
+        let area = &mut circ!(self.physical);
+        let key = area.components.insert(props);
+        area.track_new_component(key);
+        self.add_component_ports(key);
+        key
+    }
+
     /// Adds a component to the circuit.
     /// 
     /// This takes the component, label, and location for the component.
     /// This returns [`ReprEditErr::ComponentOutOfBounds`] if it fails, which can occur if the component would be out of bounds. Otherwise, return the component key associated with added component.
     pub fn add_component(&mut self, args: AddComponentArgs<'_>) -> Result<ComponentKey, ReprEditErr> {
         let props = self.construct_component(args)?;
-        let key = circ!(self.physical).components.insert(props);
-        self.add_component_ports(key);
-        Ok(key)
+        Ok(self.insert_component(props))
     }
 
     fn remove_component_ports(&mut self, key: ComponentKey) -> Result<(), ReprEditErr> {
-        let CircuitArea { name: _, components, wires, tunnel_interner } = &mut circ!(self.physical);
+        let CircuitArea { components, wires, tunnel_interner, .. } = &mut circ!(self.physical);
 
         let props = components.get(key)
             .ok_or(ReprEditErr::ComponentDoesNotExist)?;
@@ -438,7 +455,9 @@ impl MiddleCircuit<'_> {
     pub fn remove_component(&mut self, key: ComponentKey) -> Result<(), ReprEditErr> {
         self.remove_component_ports(key)?;
 
-        circ!(self.physical).components.detach(key)
+        let area = &mut circ!(self.physical);
+        area.track_component(key);
+        area.components.detach(key)
             .expect("key to exist after removing ports");
 
         Ok(())
@@ -492,11 +511,7 @@ impl MiddleCircuit<'_> {
             self.add_wire(w);
         }
         let keys = components.into_iter()
-            .map(|props| {
-                let key = circ!(self.physical).components.insert(props);
-                self.add_component_ports(key);
-                key
-            })
+            .map(|props| self.insert_component(props))
             .collect();
         Ok(keys)
     }
@@ -546,7 +561,9 @@ impl MiddleCircuit<'_> {
             self.add_wire(w);
         }
         for (&k, props) in std::iter::zip(&keys, new_components) {
-            circ!(self.physical).components[k] = props;
+            let area = &mut circ!(self.physical);
+            area.track_component(k);
+            area.components[k] = props;
         }
         for k in keys {
             self.add_component_ports(k);
