@@ -39,7 +39,7 @@ mod tests {
         let (_, b_in) = circuit.add_input(BitArray::from(b));
         let (out_g, out) = circuit.add_output(64);
         // Gates
-        let gate = circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2));
+        let gate = circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)).unwrap();
 
         circuit.connect_all(gate, &[a_in, b_in, out]);
         circuit.run(&[a_in, b_in]);
@@ -69,9 +69,9 @@ mod tests {
         let (out_g, out) = circuit.add_output(64);
         // Gates
         let gates = [
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 64, 2)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[a_in, b_in, ab_mid]);
@@ -89,8 +89,8 @@ mod tests {
         let mut forest = CircuitForest::new();
         let mut circuit = forest.new_circuit();
 
-        let inp = circuit.add_function_node(func::Input::new(1));
-        let out = circuit.add_function_node(func::Output::new(1));
+        let inp = circuit.add_function_node(func::Input::new(1)).unwrap();
+        let out = circuit.add_function_node(func::Output::new(1)).unwrap();
         let wire = circuit.add_value_node();
 
         circuit.connect_all(inp, &[wire]);
@@ -124,8 +124,8 @@ mod tests {
             circuit.add_value_node(),
         ];
         let gates = [
-            circuit.add_function_node(func::Not::new(64)),
-            circuit.add_function_node(func::Not::new(64)),
+            circuit.add_function_node(func::Not::new(64)).unwrap(),
+            circuit.add_function_node(func::Not::new(64)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[wires[0], wires[1]]);
@@ -151,8 +151,8 @@ mod tests {
         let (out0_g, out0) = circuit.add_output(1);
         let (out1_g, out1) = circuit.add_output(1);
         let gates = [
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[inp, out1, out0]);
@@ -176,8 +176,8 @@ mod tests {
         let (out_g, out) = circuit.add_output(1);
         // Gates
         let gates = [
-            circuit.add_function_node(func::TriState::new(1)),
-            circuit.add_function_node(func::TriState::new(1)),
+            circuit.add_function_node(func::TriState::new(1)).unwrap(),
+            circuit.add_function_node(func::TriState::new(1)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[lo, lo, out]);
@@ -199,8 +199,8 @@ mod tests {
         let (_, out) = circuit.add_output(1);
         // Gates
         let gates = [
-            circuit.add_function_node(func::TriState::new(1)),
-            circuit.add_function_node(func::TriState::new(1)),
+            circuit.add_function_node(func::TriState::new(1)).unwrap(),
+            circuit.add_function_node(func::TriState::new(1)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[hi, lo, out]);
@@ -217,8 +217,8 @@ mod tests {
 
         let wire = circuit.add_value_node();
         let gates = [
-            circuit.add_function_node(func::Constant::new(bitarr![1, 1])),
-            circuit.add_function_node(func::Not::new(1)),
+            circuit.add_function_node(func::Constant::new(bitarr![1, 1])).unwrap(),
+            circuit.add_function_node(func::Not::new(1)).unwrap(),
         ];
         let mismatched = |circuit: &mut Circuit<'_>| {
             circuit.propagate();
@@ -248,9 +248,9 @@ mod tests {
         let (_, out) = circuit.add_output(1);
         // Gates
         let gates = [
-            circuit.add_function_node(func::Not::new(1)),
-            circuit.add_function_node(func::Not::new(1)),
-            circuit.add_function_node(func::Not::new(1)),
+            circuit.add_function_node(func::Not::new(1)).unwrap(),
+            circuit.add_function_node(func::Not::new(1)).unwrap(),
+            circuit.add_function_node(func::Not::new(1)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[inp, mid]);
@@ -273,8 +273,8 @@ mod tests {
             circuit.add_output(1), // Q'
         ];
         let [rnand, snand] = [
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
         ];
 
         // R = 1, S = 1
@@ -324,11 +324,11 @@ mod tests {
         ];
         // nodes
         let [dnot, dnand, dpnand, rnand, snand] = [
-            circuit.add_function_node(func::Not::new(1)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
+            circuit.add_function_node(func::Not::new(1)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
         ];
 
         circuit.connect_all(dnot, &[din, dinp]);
@@ -370,7 +370,7 @@ mod tests {
             sub_circuit.add_input(bitarr![0]),
             sub_circuit.add_output(1),
         ];
-        let gate = sub_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2));
+        let gate = sub_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap();
         sub_circuit.connect_all(gate, &[a, b, out]);
 
         // Using gates
@@ -380,7 +380,7 @@ mod tests {
             super_circuit.add_input(bitarr![0]),
             super_circuit.add_output(1),
         ];
-        let gate = super_circuit.add_function_node(func::Subcircuit::new(sub_key));
+        let gate = super_circuit.add_function_node(func::Subcircuit::new(sub_key)).unwrap();
         super_circuit.connect_all(gate, &[a, b, out]);
 
         // A = 0, B = 0
@@ -423,8 +423,8 @@ mod tests {
                 rs_circuit.add_output(1), // Q'
             ];
             let [rnand, snand] = [
-                rs_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-                rs_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
+                rs_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+                rs_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
             ];
             rs_circuit.connect_all(rnand, &[r, q, qp]);
             rs_circuit.connect_all(snand, &[s, qp, q]);
@@ -444,10 +444,10 @@ mod tests {
         ];
         // nodes
         let [dnot, dnand, dpnand, rs] = [
-            d_circuit.add_function_node(func::Not::new(1)),
-            d_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            d_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)),
-            d_circuit.add_function_node(func::Subcircuit::new(rs_key))
+            d_circuit.add_function_node(func::Not::new(1)).unwrap(),
+            d_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            d_circuit.add_function_node(func::Gate::new(func::GateKind::Nand, 1, 2)).unwrap(),
+            d_circuit.add_function_node(func::Subcircuit::new(rs_key)).unwrap()
         ];
 
         d_circuit.connect_all(dnot, &[din, dinp]);
@@ -489,10 +489,10 @@ mod tests {
         let (out_g, out) = circuit.add_output(1);
         // Gates
         let gates = [
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)),
-            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)).unwrap(),
+            circuit.add_function_node(func::Gate::new(func::GateKind::Xor, 1, 2)).unwrap(),
         ];
 
         circuit.connect_all(gates[0], &[a_in, b_in, ab_mid]);
@@ -511,7 +511,7 @@ mod tests {
 
 
         let a_in = circuit.add_value_node();
-        let gate = circuit.add_function_node(func::Not::new(1));
+        let gate = circuit.add_function_node(func::Not::new(1)).unwrap();
         
         circuit.connect_all(gate, &[a_in, a_in]);
         assert!(circuit.replace_value(a_in, bitarr![1]).is_ok());
@@ -524,7 +524,7 @@ mod tests {
     fn splitter_drive_joined() {
         let mut forest = CircuitForest::new();
         let mut circuit = forest.new_circuit();
-        let splitter = circuit.add_function_node(func::Splitter::new_asc(8));
+        let splitter = circuit.add_function_node(func::Splitter::new_asc(8)).unwrap();
 
         let (joined_gate, joined_node) = circuit.add_input(bitarr![Z; 8]);
         let split_nodes: [_; 8] = std::array::from_fn(|_| circuit.add_value_node());
@@ -553,7 +553,7 @@ mod tests {
     fn splitter_drive_split() {
         let mut forest = CircuitForest::new();
         let mut circuit = forest.new_circuit();
-        let splitter = circuit.add_function_node(func::Splitter::new_asc(8));
+        let splitter = circuit.add_function_node(func::Splitter::new_asc(8)).unwrap();
 
         let joined_node = circuit.add_value_node();
         let (split_gates, split_nodes): (Vec<_>, Vec<_>) = {
@@ -591,7 +591,7 @@ mod tests {
         let (joined_g, joined) = circuit.add_input(bitarr![0, 0]);
         let (split0_g, split0) = circuit.add_input(bitarr![1]);
         let split1 = circuit.add_value_node();
-        let splitter = circuit.add_function_node(func::Splitter::new_asc(2));
+        let splitter = circuit.add_function_node(func::Splitter::new_asc(2)).unwrap();
         circuit.connect_all(splitter, &[joined, split0, split1]);
         circuit.propagate();
 
@@ -628,8 +628,8 @@ mod tests {
         let (joined_g, joined) = circuit.add_input(BitArray::from_iter([BitState::High, BitState::Low]));
         let split = [circuit.add_value_node(), circuit.add_value_node()];
         let splitters = [
-            circuit.add_function_node(func::Splitter::new_asc(2)),
-            circuit.add_function_node(func::Splitter::new_asc(2)),
+            circuit.add_function_node(func::Splitter::new_asc(2)).unwrap(),
+            circuit.add_function_node(func::Splitter::new_asc(2)).unwrap(),
         ];
         for s in splitters {
             circuit.connect_all(s, &[joined, split[0], split[1]]);
@@ -654,8 +654,8 @@ mod tests {
         let (inp_g, inp) = circuit.add_input(input);
         let (out_g, out) = circuit.add_output(4);
         let mid: [_; 4] = std::array::from_fn(|_| circuit.add_value_node());
-        let split = circuit.add_function_node(func::Splitter::new_asc(4));
-        let rejoin = circuit.add_function_node(func::Splitter::new_asc(4));
+        let split = circuit.add_function_node(func::Splitter::new_asc(4)).unwrap();
+        let rejoin = circuit.add_function_node(func::Splitter::new_asc(4)).unwrap();
         circuit.connect_all(split, &[inp, mid[0], mid[1], mid[2], mid[3]]);
         circuit.connect_all(rejoin, &[out, mid[3], mid[2], mid[1], mid[0]]);
         circuit.propagate();
@@ -687,8 +687,8 @@ mod tests {
             circuit.add_input(bitarr![1]),
         ];
         let [lo_splitter, hi_splitter] = [
-            circuit.add_function_node(func::Splitter::new_asc(4)),
-            circuit.add_function_node(func::Splitter::new_asc(4)),
+            circuit.add_function_node(func::Splitter::new_asc(4)).unwrap(),
+            circuit.add_function_node(func::Splitter::new_asc(4)).unwrap(),
         ];
         circuit.connect_all(lo_splitter, &[joined, lo0, lo1]);
         circuit.connect_one(joined, FunctionPort { gate: hi_splitter, index: 0 });
@@ -721,7 +721,7 @@ mod tests {
         ];
         let nodes = nodes.map(|(_, n)| n);
 
-        let reg = circuit.add_function_node(func::Register::new(8));
+        let reg = circuit.add_function_node(func::Register::new(8)).unwrap();
         circuit.connect_all(reg, &nodes);
 
         // enable off, clock down
@@ -793,8 +793,8 @@ mod tests {
         let mut forest = CircuitForest::new();
         let mut circuit = forest.new_circuit();
 
-        let inp1 = circuit.add_function_node(func::Input::new(1));
-        let inp2 = circuit.add_function_node(func::Input::new(1));
+        let inp1 = circuit.add_function_node(func::Input::new(1)).unwrap();
+        let inp2 = circuit.add_function_node(func::Input::new(1)).unwrap();
         let value = circuit.add_value_node();
 
         assert!(circuit.set_input(inp1, bitarr![0]).is_ok());

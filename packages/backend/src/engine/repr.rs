@@ -4,10 +4,23 @@
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 
 use crate::bitarray::{BitArray, MismatchedBitsizes};
-use crate::engine::graph::{CircuitGraph, FunctionKey, FunctionNode, FunctionPort, ValueKey};
+use crate::engine::graph::{self, CircuitGraph, FunctionKey, FunctionPort, ValueKey};
 use crate::engine::state::{CircuitState, FunctionState, TransientState};
 use crate::engine::func::{self, ComponentFn};
 
+/// Errors which can occur from editing engine circuits.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum CircuitEditErr {
+    /// Occurs when trying to add a subcircuit function which would result in a reference loop.
+    #[error("adding this subcircuit would result in a reference loop")]
+    SubcircuitLoop
+}
+/// Internal method to ignore subcircuit loop errors (when the function being added is not a subcircuit).
+fn ignore_sl(r: CircuitEditErr) -> ! {
+    match r {
+        CircuitEditErr::SubcircuitLoop => unreachable!("only existing edit error pertains to subcircuits, which this is not"),
+    }
+}
 new_key_type! {
     /// Key type for maps to circuits.
     pub struct CircuitKey;
@@ -97,7 +110,8 @@ impl Circuit<'_> {
     /// Adds an input function node and value node (a wire connecting from the input)
     /// using the passed value.
     pub fn add_input(&mut self, arr: BitArray) -> (FunctionKey, ValueKey) {
-        let func = self.add_function_node(func::Input::new(arr.len()));
+        let func = self.add_function_node(func::Input::new(arr.len()))
+            .unwrap_or_else(|e| ignore_sl(e));
         let value = self.add_value_node();
         
         let result = self.replace_port(FunctionPort { gate: func, index: 0 }, arr);
@@ -111,7 +125,8 @@ impl Circuit<'_> {
     /// Adds an input function node and value node (a wire connecting from the input)
     /// using the passed value.
     pub fn add_output(&mut self, bitsize: u8) -> (FunctionKey, ValueKey) {
-        let func = self.add_function_node(func::Output::new(bitsize));
+        let func = self.add_function_node(func::Output::new(bitsize))
+            .unwrap_or_else(|e| ignore_sl(e));
         let value = self.add_value_node();
 
         self.connect_all(func, &[value]);
@@ -127,11 +142,10 @@ impl Circuit<'_> {
     }
 
     /// Create a function node with the passed component function.
-    pub fn add_function_node<F: Into<ComponentFn>>(&mut self, f: F) -> FunctionKey {
-        let node = FunctionNode::new(f.into(), &self.forest.graphs);
-        let key = circ!(self.graphs).add_function(node);
+    pub fn add_function_node<F: Into<ComponentFn>>(&mut self, f: F) -> Result<FunctionKey, CircuitEditErr> {
+        let key = graph::add_function(&mut self.forest.graphs, self.key, f.into())?;
         circ!(self.states).init_func(key, &circ!(self.graphs).functions[key].func, &self.forest.graphs);
-        key
+        Ok(key)
     }
 
     /// Removes a value node and any state linking to it.
@@ -332,8 +346,8 @@ mod tests {
         let and =  ComponentFn::Gate(Gate::new(GateKind::And, 8, 2));
         let not= ComponentFn::Not(Not::new(8));
 
-        let func1 = circuit.add_function_node(and);
-        let func2 = circuit.add_function_node(not);
+        let func1 = circuit.add_function_node(and).unwrap();
+        let func2 = circuit.add_function_node(not).unwrap();
 
         // Connect value1 to func1, value2 to func2
         circuit.connect_one(value1, FunctionPort { gate: func1, index: 0 });
@@ -359,8 +373,8 @@ mod tests {
         let and =  ComponentFn::Gate(Gate::new(GateKind::And, 8, 2));
         let not= ComponentFn::Not(Not::new(8));
 
-        let func1 = circuit.add_function_node(and);
-        let func2 = circuit.add_function_node(not);
+        let func1 = circuit.add_function_node(and).unwrap();
+        let func2 = circuit.add_function_node(not).unwrap();
 
         circuit.connect_one(value1, FunctionPort { gate: func1, index: 0 });
         circuit.connect_one(value1, FunctionPort { gate: func2, index: 0 });
