@@ -48,6 +48,8 @@
         | { type: "pan"; grab: Point }
         | { type: "marquee"; start: Point; end: Point }
         | { type: "move"; start: Point; delta: Point }
+        /** active until shift is released */
+        | { type: "nudge"; delta: Point }
         | {
               type: "wire";
               start: Point;
@@ -84,7 +86,9 @@
         y: (p.y - offset.y) / cell - 0.5,
     });
 
-    const delta = $derived(gesture?.type === "move" ? gesture.delta : null);
+    const delta = $derived(
+        gesture?.type === "move" || gesture?.type === "nudge" ? gesture.delta : null,
+    );
     const newWires = $derived(
         gesture?.type === "wire"
             ? wirePath(gesture.start, gesture.end, gesture.horizontalFirst)
@@ -442,8 +446,23 @@
         editor.paste(e.clipboardData?.getData("text/plain") ?? "");
     }
 
+    /** Moves the selection once at the end so that it doesn't merge with wires along the way. */
+    function nudge(direction: Orientation) {
+        const { selectedComponents, selectedWires, selectedMin } = editor;
+        if (selectedComponents.length + selectedWires.length === 0) return;
+        const moved = add(delta ?? { x: 0, y: 0 }, directions[direction]);
+        gesture = { type: "nudge", delta: keepOnCanvas(moved, selectedMin) };
+    }
+    function finishNudge() {
+        if (gesture?.type !== "nudge") return;
+        const { delta } = gesture;
+        gesture = null;
+        editor.moveSelected(delta);
+    }
+
     function handleKeyDown(e: KeyboardEvent) {
         if (e.metaKey || e.ctrlKey) {
+            finishNudge();
             // The native menu has its own shortcuts for the rest
             if (e.key === "+") {
                 e.preventDefault();
@@ -458,6 +477,13 @@
             else if (editor.placing) editor.placing = null;
             else if (inspected) inspected = null;
             else editor.viewport.clearSelection();
+        } else if (gesture && gesture.type !== "nudge") {
+            return;
+        } else if (e.key in arrows && e.shiftKey && !editor.placing) {
+            // Shift can also be held to keep placing, where arrows orient instead
+            if (e.target instanceof HTMLInputElement && e.target.type === "radio") return;
+            e.preventDefault();
+            nudge(arrows[e.key]);
         } else if (gesture) {
             return;
         } else if (e.key === "Backspace" || e.key === "Delete") {
@@ -474,13 +500,18 @@
 
 <svelte:window
     onkeydown={handleKeyDown}
+    onkeyup={(e) => e.key === "Shift" && finishNudge()}
+    onpointerdowncapture={finishNudge}
     oncopy={handleCopy}
     oncut={handleCut}
     onpaste={handlePaste}
     onkeydowncapture={(e) => (shift = e.shiftKey)}
     onkeyupcapture={(e) => (shift = e.shiftKey)}
     onpointermovecapture={(e) => (shift = e.shiftKey)}
-    onblur={() => (shift = false)}
+    onblur={() => {
+        shift = false;
+        finishNudge();
+    }}
 />
 
 {#snippet line({ start, end }: Segment, stroke: string, width: number)}
