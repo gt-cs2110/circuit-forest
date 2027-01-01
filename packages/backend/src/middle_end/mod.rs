@@ -42,6 +42,8 @@ type ComponentMap = SlotMap<ComponentKey, ComponentProps>;
 #[cfg_attr(feature="serde", derive(serde::Deserialize), serde(try_from = "serialize::CircuitFile"))]
 pub struct MiddleRepr {
     engine: CircuitForest,
+    /// This also contains circuits that were removed in the session
+    ///     which could be restored with the same key with an undo.
     physical: SecondaryMap<CircuitKey, CircuitArea>,
     /// The order circuits are displayed and saved in.
     order: Vec<CircuitKey>
@@ -202,7 +204,7 @@ impl MiddleRepr {
     ///
     /// This fails if the name is empty or used by another circuit.
     pub fn rename_circuit(&mut self, key: CircuitKey, name: &str) -> Result<(), ReprEditErr> {
-        if !self.physical.contains_key(key) {
+        if !self.order.contains(&key) {
             return Err(ReprEditErr::CircuitDoesNotExist);
         }
         if name.is_empty() {
@@ -233,17 +235,15 @@ impl MiddleRepr {
     ///
     /// This fails if the circuit is used as a subcircuit in any other circuit.
     pub fn remove_circuit(&mut self, key: CircuitKey) -> Result<(), ReprEditErr> {
-        if !self.physical.contains_key(key) {
+        if !self.order.contains(&key) {
             return Err(ReprEditErr::CircuitDoesNotExist);
         }
 
-        if let Some((user, _)) = self.engine.graphs.iter().find(|&(_, g)| g.uses_subcircuit(key)) {
+        if let Some(&user) = self.order.iter().find(|&&k| self.engine.graphs[k].uses_subcircuit(key)) {
             let area_name = self.physical[user].name.clone();
             return Err(ReprEditErr::CircuitInUse(area_name));
         }
 
-        self.engine.remove_circuit(key);
-        self.physical.remove(key);
         self.order.retain(|&k| k != key);
         Ok(())
     }
@@ -258,7 +258,7 @@ impl MiddleRepr {
     /// Tries to create a mutable view for a given subcircuit,
     /// returning None if the circuit does not exist.
     pub fn try_circuit(&mut self, key: CircuitKey) -> Option<MiddleCircuit<'_>> {
-        match self.physical.contains_key(key) {
+        match self.order.contains(&key) {
             true => Some(MiddleCircuit { repr: self, key }),
             false => None
         }
@@ -438,7 +438,7 @@ impl MiddleCircuit<'_> {
     pub fn remove_component(&mut self, key: ComponentKey) -> Result<(), ReprEditErr> {
         self.remove_component_ports(key)?;
 
-        circ!(self.physical).components.remove(key)
+        circ!(self.physical).components.detach(key)
             .expect("key to exist after removing ports");
 
         Ok(())
@@ -939,8 +939,10 @@ mod tests {
         repr.remove_circuit(a).unwrap();
         assert!(repr.try_circuit(a).is_none());
         assert!(matches!(repr.remove_circuit(a), Err(ReprEditErr::CircuitDoesNotExist)));
+        #[cfg(feature="serde")]
+        assert!(repr.copy_items(a, &[], &[]).is_err());
 
-        // Reuses A's slot, but should still be last:
+        // New circuits should always be last:
         repr.add_circuit("C");
         assert_eq!(circuit_names(&repr), ["B", "C"]);
     }
