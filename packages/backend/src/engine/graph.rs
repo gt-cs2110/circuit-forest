@@ -102,6 +102,22 @@ pub struct CircuitGraph {
     subcircuit_refs: SparseSecondaryMap<CircuitKey, usize>
 }
 
+/// Checks that adding circuit `sub` to circuit `key` wouldn't result in a reference loop.
+pub(crate) fn check_subcircuit_loop(gmap: &CircuitGraphMap, key: CircuitKey, sub: CircuitKey) -> Result<(), CircuitEditErr> {
+    // To allow circuit A to ref circuit B, B mustn't ref A.
+    let sub_refs_super = bfs_reach(sub, |&n| {
+        gmap[n].subcircuit_refs.iter()
+            .filter(|&(_, &n)| n > 0)
+            .map(|(k, _)| k)
+    })
+    .any(|n| n == key);
+
+    match sub_refs_super {
+        true => Err(CircuitEditErr::SubcircuitLoop),
+        false => Ok(()),
+    }
+}
+
 /// Adds a new function node to the graph (using the provided component function)
 /// and returns its index.
 /// 
@@ -113,19 +129,7 @@ pub(crate) fn add_function(gmap: &mut CircuitGraphMap, key: CircuitKey, c: Compo
 
     // Subcircuit special logic.
     if let ComponentFn::Subcircuit(sub) = node.func {
-        // To allow circuit A to ref circuit B, B mustn't ref A.
-        let sub_refs_super = {
-            bfs_reach(sub.key(), |&n| {
-                gmap[n].subcircuit_refs.iter()
-                    .filter(|&(_, &n)| n > 0)
-                    .map(|(k, _)| k)
-            })
-            .any(|n| n == key)
-        };
-        
-        if sub_refs_super {
-            return Err(CircuitEditErr::SubcircuitLoop);
-        }
+        check_subcircuit_loop(gmap, key, sub.key())?;
 
         // Keep track of new subcircuit reference.
         *gmap[key].subcircuit_ref_count(sub.key()) += 1;

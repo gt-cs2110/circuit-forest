@@ -12,6 +12,7 @@ use thiserror::Error;
 
 use crate::bitarray::{BitArray, BitState};
 use crate::engine::debug::DebugMap;
+use crate::engine::graph::check_subcircuit_loop;
 use crate::engine::{Circuit, CircuitEditErr, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
 use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, RelativeComponentBounds, coord_add};
 use crate::middle_end::string_interner::StringInterner;
@@ -167,12 +168,7 @@ pub enum ReprEditErr {
 
     /// An error occurred in editing the engine circuit.
     #[error(transparent)]
-    CircuitEditErr(CircuitEditErr),
-}
-impl From<CircuitEditErr> for ReprEditErr {
-    fn from(value: CircuitEditErr) -> Self {
-        Self::CircuitEditErr(value)
-    }
+    CircuitEditErr(#[from] CircuitEditErr),
 }
 
 /// A mutable view of a middle-end circuit,
@@ -325,6 +321,10 @@ impl MiddleCircuit<'_> {
 
     fn construct_component(&self, args: AddComponentArgs<'_>) -> Result<ComponentProps, ReprEditErr> {
         let AddComponentArgs { inner, label, label_location, origin } = args;
+        if let PhysicalComponentEnum::Subcircuit(sub) = inner {
+            check_subcircuit_loop(&self.repr.engine.graphs, self.key, sub.key())?;
+        }
+
         let ComponentBounds { bounds, ports } = self.component_bounds(inner, label)
             .into_absolute(origin)
             .ok_or(ReprEditErr::ComponentOutOfBounds)?;
@@ -361,11 +361,15 @@ impl MiddleCircuit<'_> {
             false => Ok(()),
         }
     }
-    fn add_component_ports(&mut self, key: ComponentKey, gate: Option<FunctionKey>) {
+    fn add_component_ports(&mut self, key: ComponentKey) {
         let CircuitArea { name: _, components, wires, tunnel_interner } = &mut circ!(self.physical);
 
         // Update engine:
-        components[key].gate = gate;
+        components[key].gate = components[key].inner.init_engine()
+            .map(|func| {
+                circ!(self.engine).add_function_node(func)
+                    .expect("subcircuit loops should be checked when constructing the component")
+            });
 
         // Update the wire set to include all the component's ports.
         //    For tunnels, the port is also linked to its label.
@@ -392,43 +396,14 @@ impl MiddleCircuit<'_> {
         }
     }
 
-    fn construct_gate(&mut self, props: &ComponentProps) -> Result<Option<FunctionKey>, ReprEditErr> {
-        Ok(match props.inner.init_engine() {
-            Some(f) => Some(circ!(self.engine).add_function_node(f)?),
-            None => None,
-        })
-    }
-    // HACK: There's probably an elegant way to manage all of this
-    fn construct_all_gates<'a>(&mut self, props: impl IntoIterator<Item = &'a ComponentProps>) -> Result<Vec<Option<FunctionKey>>, ReprEditErr> {
-        let mut gates = vec![];
-        for p in props {
-            match self.construct_gate(p) {
-                Ok(mf) => gates.push(mf),
-                Err(e) => {
-                    // Remove any functions which were already created and propagate error:
-                    gates.into_iter()
-                        .flatten()
-                        .for_each(|g| {
-                            circ!(self.engine).remove_function_node(g);
-                        });
-                    return Err(e);
-                }
-            }
-        }
-        
-        Ok(gates)
-    }
-
     /// Adds a component to the circuit.
     /// 
     /// This takes the component, label, and location for the component.
     /// This returns [`ReprEditErr::ComponentOutOfBounds`] if it fails, which can occur if the component would be out of bounds. Otherwise, return the component key associated with added component.
     pub fn add_component(&mut self, args: AddComponentArgs<'_>) -> Result<ComponentKey, ReprEditErr> {
         let props = self.construct_component(args)?;
-        let gate = self.construct_gate(&props)?;
-
         let key = circ!(self.physical).components.insert(props);
-        self.add_component_ports(key, gate);
+        self.add_component_ports(key);
         Ok(key)
     }
 
@@ -523,17 +498,15 @@ impl MiddleCircuit<'_> {
         let components = components.into_iter()
             .map(|args| self.construct_component(args))
             .collect::<Result<Vec<_>, _>>()?;
-        
         self.check_overlaps(components.iter().map(|props| (None, props)))?;
-        let gates = self.construct_all_gates(&components)?;
 
         for w in wires {
             self.add_wire(w);
         }
-        let keys = std::iter::zip(components, gates)
-            .map(|(props, gate)| {
+        let keys = components.into_iter()
+            .map(|props| {
                 let key = circ!(self.physical).components.insert(props);
-                self.add_component_ports(key, gate);
+                self.add_component_ports(key);
                 key
             })
             .collect();
@@ -565,10 +538,10 @@ impl MiddleCircuit<'_> {
     /// allowing for this to unconditionally update the specified items.
     fn batch_overwrite(
         &mut self,
-        batch_components: impl IntoIterator<Item = (ComponentKey, ComponentProps, Option<FunctionKey>)>,
+        batch_components: impl IntoIterator<Item = (ComponentKey, ComponentProps)>,
         batch_wires: impl IntoIterator<Item = (Wire, Wire)>,
     ) {
-        let (keys, new_components, new_gates): (Vec<_>, Vec<_>, Vec<_>) = batch_components.into_iter().collect();
+        let (keys, new_components): (Vec<_>, Vec<_>) = batch_components.into_iter().unzip();
         let (old_wires, new_wires): (Vec<_>, Vec<_>) = batch_wires.into_iter().unzip();
 
         // Remove everything:
@@ -587,8 +560,8 @@ impl MiddleCircuit<'_> {
         for (&k, props) in std::iter::zip(&keys, new_components) {
             circ!(self.physical).components[k] = props;
         }
-        for (k, gate) in std::iter::zip(keys, new_gates) {
-            self.add_component_ports(k, gate);
+        for k in keys {
+            self.add_component_ports(k);
         }
     }
 
@@ -608,10 +581,8 @@ impl MiddleCircuit<'_> {
                 Ok((k, self.construct_component(args)?))
             })
             .collect::<Result<Vec<_>, ReprEditErr>>()?;
+
         self.check_overlaps(new_components.iter().map(|(k, props)| (Some(*k), props)))?;
-        let new_gates = self.construct_all_gates(new_components.iter().map(|(_, p)| p))?;
-        
-        let new_components = std::iter::zip(new_components, new_gates).map(|((a, b), c)| (a, b, c));
         self.batch_overwrite(new_components, batch_wires);
         Ok(())
     }
@@ -649,10 +620,8 @@ impl MiddleCircuit<'_> {
                 Ok((k, component))
             })
             .collect::<Result<Vec<_>, ReprEditErr>>()?;
-        self.check_overlaps(new_components.iter().map(|(k, props)| (Some(*k), props)))?;
-        let new_gates = self.construct_all_gates(new_components.iter().map(|(_, p)| p))?;
 
-        let new_components = std::iter::zip(new_components, new_gates).map(|((a, b), c)| (a, b, c));
+        self.check_overlaps(new_components.iter().map(|(k, props)| (Some(*k), props)))?;
         self.batch_overwrite(new_components, new_wires);
         Ok(())
     }
