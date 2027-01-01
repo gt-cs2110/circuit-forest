@@ -34,7 +34,7 @@
 >
     <span>{label}</span>
     <div
-        class={["isolate grid border bg-panel-light", stacked ? "mt-1" : "w-3/5 shrink-0"]}
+        class={["isolate grid gap-px border bg-panel-light", stacked ? "mt-1" : "w-3/5 shrink-0"]}
         style:grid-template-columns="repeat({columns}, 1fr)"
     >
         {#each options as option, i (option.value)}
@@ -48,7 +48,8 @@
                     if (option.value !== value) onselect(option.value);
                 }}
                 class={[
-                    "relative -m-px cursor-pointer border bg-clip-padding py-1 text-center has-focus:z-50 has-focus:outline",
+                    "relative -m-px cursor-pointer border bg-clip-padding text-center has-focus:z-50 has-focus:outline",
+                    columns < options.length ? "py-1.5" : "py-1",
                     value === option.value
                         ? "z-10 border-primary bg-primary/10"
                         : "border-transparent hover:bg-panel-dark",
