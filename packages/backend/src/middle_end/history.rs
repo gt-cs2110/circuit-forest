@@ -266,7 +266,7 @@ mod tests {
     use rand::{RngExt, SeedableRng};
 
     use crate::middle_end::ReprEditErr;
-    use crate::middle_end::func::{Constant, Gate, GateKind, Not, Pin, Probe, Subcircuit, Tunnel};
+    use crate::middle_end::func::{Constant, Gate, GateKind, Handedness, Not, Pin, Probe, Splitter, Subcircuit, Tunnel};
     use crate::bitarr;
 
     use super::*;
@@ -502,7 +502,9 @@ mod tests {
         let circuits: Vec<_> = repr.circuits().map(|(k, name)| (k, name.to_string())).collect();
         circuits.into_iter()
             .map(|(key, name)| {
-                let circuit = repr.circuit(key);
+                let mut circuit = repr.circuit(key);
+                // Check that it can still be simulated
+                circuit.propagate();
                 let set = circuit.get_wire_set();
 
                 let mut components = vec![];
@@ -548,11 +550,12 @@ mod tests {
                 // Everything is in a small area so that it overlaps often.
                 let origin = (rng.random_range(4..14), rng.random_range(4..14));
                 let orientation = Orientation::try_from(rng.random_range(0..4u8)).unwrap();
-                let inner: PhysicalComponentEnum = match rng.random_range(0..5) {
+                let inner: PhysicalComponentEnum = match rng.random_range(0..6) {
                     0 => Constant::new(bitarr![1], orientation).into(),
                     1 => Constant::new(bitarr![0], orientation).into(),
                     2 => Gate::new(GateKind::And, 1, 2, orientation).into(),
                     3 => Probe::new(orientation).into(),
+                    4 => Splitter::new(2, orientation, Handedness::TopLeft).into(),
                     _ => Tunnel::new(orientation).into(),
                 };
                 let args = AddComponentArgs { inner, label: ["", "x", "y"][rng.random_range(0..3)], label_location: orientation, origin };
