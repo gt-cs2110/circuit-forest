@@ -62,10 +62,11 @@ class Viewport {
 class Editor {
     #project: Project;
     #viewports = new Map<CircuitId, Viewport>();
-    #path: string | null = null;
+    #path = $state<string | null>(null);
     #leaving = false;
     #errorTimeout: ReturnType<typeof setTimeout> | undefined;
 
+    fileName = $derived(this.#path?.split(/[\\/]/).at(-1) ?? "Untitled");
     circuits = $state.raw<CircuitInfo[]>([]);
     circuit = $state.raw<CircuitInfo>()!;
     view = $state.raw<CircuitView>({ components: [], wires: [] });
