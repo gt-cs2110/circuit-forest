@@ -142,7 +142,10 @@ impl MiddleRepr {
         }
 
         self.history.undo.push(delta);
-        self.history.redo.clear();
+        if !self.history.redo.is_empty() {
+            self.history.redo.clear();
+            self.drop_unreachable_circuits();
+        }
         self.history.start_revision();
         true
     }
@@ -182,6 +185,21 @@ impl MiddleRepr {
         let (opposite, changed) = self.apply(delta);
         self.history.undo.push(opposite);
         changed
+    }
+
+    /// Drops removed circuits which undoing can't bring back.
+    fn drop_unreachable_circuits(&mut self) {
+        let mut reachable: BTreeSet<_> = self.order.iter().copied().collect();
+        for delta in &self.history.undo {
+            reachable.extend(delta.order.iter().flatten());
+            reachable.extend(delta.circuits.iter().map(|&(key, _)| key));
+        }
+
+        let unreachable: Vec<_> = self.physical.keys().filter(|k| !reachable.contains(k)).collect();
+        for key in unreachable {
+            self.physical.remove(key);
+            self.engine.remove_circuit(key);
+        }
     }
 
     /// Record the order of circuits before it's changed.
@@ -461,6 +479,25 @@ mod tests {
         assert_eq!(names(&repr), ["A", "B"]);
         repr.undo();
         assert_eq!(names(&repr), ["A"]);
+    }
+
+    #[test]
+    fn drops_circuits_which_cannot_be_restored() {
+        let mut repr = MiddleRepr::new();
+        repr.add_circuit("A");
+        let b = repr.add_circuit("B");
+        repr.clear_history();
+        let c = repr.add_circuit("C");
+        repr.commit();
+        repr.undo();
+        assert!(repr.physical.contains_key(c), "C can still be redone");
+
+        // C can't be redone after this, but B can still be restored:
+        repr.remove_circuit(b).unwrap();
+        repr.commit();
+        assert!(!repr.physical.contains_key(c));
+        repr.undo();
+        assert_eq!(names(&repr), ["A", "B"]);
     }
 
     #[test]
