@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Menu, type MenuOptions } from "@tauri-apps/api/menu";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Orientation } from "circuitsim-wasm";
@@ -29,6 +30,13 @@ export function onMenu(handlers: Partial<Record<MenuAction, () => void>>) {
         handlers[e.payload]?.(),
     );
     return () => void unlisten.then((f) => f());
+}
+
+/** Sets which menu bar items can be used. This does nothing if the window isn't focused. */
+export function setMenuEnabled(
+    enabled: Partial<Record<MenuAction | "orient" | "nudge", boolean>>,
+): Promise<void> {
+    return invoke("set_menu_enabled", { enabled });
 }
 
 let contextMenu: Menu | undefined;

@@ -3,9 +3,10 @@
 
 //! Circuits themselves are handled in WebAssembly (see `packages/wasm`), so this just provides OS access for saving files and whatnot.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{IsMenuItem, Menu, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
 
 fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -31,8 +32,9 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let flip = item("flip", "Flip", None)?;
     let create_directions = |action: &str, text: &str| {
         let direction = |id: &str, text: &str| item(&format!("{action}-{id}"), text, None);
-        Submenu::with_items(
+        Submenu::with_id_and_items(
             app,
+            action,
             text,
             true,
             &[
@@ -167,6 +169,40 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     }
 }
 
+/// Enables or disables menu items by ID. Every window shares the same menu, so this only applies to
+/// the focused one.
+#[tauri::command]
+fn set_menu_enabled(window: WebviewWindow, enabled: HashMap<String, bool>) -> tauri::Result<()> {
+    fn update(items: Vec<MenuItemKind<Wry>>, enabled: &HashMap<String, bool>) -> tauri::Result<()> {
+        for item in items {
+            let value = enabled.get(item.id().as_ref());
+            match &item {
+                MenuItemKind::MenuItem(item) => {
+                    if let Some(&value) = value {
+                        item.set_enabled(value)?;
+                    }
+                }
+                MenuItemKind::Submenu(submenu) => {
+                    if let Some(&value) = value {
+                        submenu.set_enabled(value)?;
+                    }
+                    update(submenu.items()?, enabled)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    if !window.is_focused()? {
+        return Ok(());
+    }
+    match window.app_handle().menu() {
+        Some(menu) => update(menu.items()?, &enabled),
+        None => Ok(()),
+    }
+}
+
 fn open_window(app: &AppHandle) {
     static COUNT: AtomicUsize = AtomicUsize::new(1);
 
@@ -208,6 +244,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![set_menu_enabled])
         .menu(create_menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "exit" => close_windows(app),

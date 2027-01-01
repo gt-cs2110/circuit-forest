@@ -37,7 +37,7 @@
             { item: "Separator" },
             {
                 text: "Delete",
-                enabled: editor.circuits.length > 1,
+                enabled: editor.hasMultipleCircuits,
                 action: () => editor.removeCircuit(circuit),
             },
         ]).catch((e) => editor.showError(e));
@@ -64,7 +64,7 @@
                 runCircuitAction(() => editor.duplicateCircuit(editor.circuit)),
             "delete-circuit": () =>
                 runCircuitAction(() => {
-                    if (editor.circuits.length > 1) editor.removeCircuit(editor.circuit);
+                    if (editor.hasMultipleCircuits) editor.removeCircuit(editor.circuit);
                 }),
             "next-circuit": () => showAdjacent(1),
             "previous-circuit": () => showAdjacent(-1),
@@ -205,7 +205,7 @@
                     type="button"
                     aria-label="Delete {circuit.name}"
                     title="Delete"
-                    disabled={editor.circuits.length === 1}
+                    disabled={!editor.hasMultipleCircuits}
                     class="absolute inset-y-0 right-0.5 my-auto size-4.5 cursor-pointer p-0.5 opacity-0 group-hover:opacity-50 focus-visible:opacity-50 enabled:hover:text-error disabled:invisible"
                     hidden={draft !== null}
                     onclick={() => editor.removeCircuit(circuit)}

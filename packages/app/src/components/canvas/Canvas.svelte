@@ -256,12 +256,6 @@
             y: ((min.y + max.y + y * (max.y - min.y)) / 2) * GRID_SIZE + y * LABEL_GAP,
         };
     }
-    /** The component whose label can be edited, which has to be the only thing selected. */
-    function findEditable() {
-        const { selectedComponents, selectedWires } = editor;
-        if (selectedComponents.length !== 1 || selectedWires.length > 0) return;
-        return selectedComponents[0];
-    }
     function setLabel(label: string) {
         editor.updateSelected((s) => ({ ...s, label }));
     }
@@ -295,8 +289,7 @@
         }
         if (e.target === container) editor.viewport.clearSelection();
 
-        const { selectedComponents: components, selectedWires: wires } = editor;
-        if (components.length + wires.length === 0) {
+        if (!editor.hasSelection) {
             const selectAll = { text: "Select All", action: () => editor.selectAll() };
             showContextMenu([{ item: "Paste" }, { item: "Separator" }, selectAll]).catch((e) =>
                 editor.showError(e),
@@ -304,7 +297,7 @@
             return;
         }
 
-        const editable = findEditable();
+        const { editable } = editor;
         const type = editable?.spec.props.type;
         const edit = {
             text: type === "Tunnel" ? "Edit Name" : type === "Text" ? "Edit Text" : "Edit Label",
@@ -425,24 +418,25 @@
         });
     }
 
+    // `gesture` is checked here since shortcuts can still be used while dragging
     function handleDuplicate() {
-        if (gesture || editor.placing) return;
+        if (gesture || !editor.canEditSelection) return;
         commitFocused();
         editor.duplicateSelected();
     }
     function handleDelete() {
         // This is deprecated, but nothing else can delete text in a way that can be undone
         if (isTextField(document.activeElement)) document.execCommand("delete");
-        else if (!gesture && !editor.placing) editor.removeSelected();
+        else if (!gesture && editor.canEditSelection) editor.removeSelected();
     }
     function handleSelectAll() {
         if (isTextField(document.activeElement)) document.activeElement.select();
-        else if (!gesture && !editor.placing) editor.selectAll();
+        else if (!gesture && editor.canSelectAll) editor.selectAll();
     }
     function handleEditLabel() {
-        if (gesture || editor.placing) return;
+        if (gesture || !editor.editable) return;
         commitFocused();
-        editingId = findEditable()?.id ?? null;
+        editingId = editor.editable.id;
     }
     function handleFlip() {
         if (gesture) return;
@@ -455,7 +449,7 @@
         editor.orient(orientation);
     }
     function handleNudge(direction: Orientation) {
-        if (gesture || editor.placing) return;
+        if (gesture) return;
         commitFocused();
         nudge(direction);
         finishNudge();
@@ -502,10 +496,9 @@
 
     /** Moves the selection once at the end so that it doesn't merge with wires along the way. */
     function nudge(direction: Orientation) {
-        const { selectedComponents, selectedWires, selectedMin } = editor;
-        if (selectedComponents.length + selectedWires.length === 0) return;
+        if (!editor.canEditSelection) return;
         const moved = add(delta ?? { x: 0, y: 0 }, directions[direction]);
-        gesture = { type: "nudge", delta: keepOnCanvas(moved, selectedMin) };
+        gesture = { type: "nudge", delta: keepOnCanvas(moved, editor.selectedMin) };
     }
     function finishNudge() {
         if (gesture?.type !== "nudge") return;
@@ -542,13 +535,13 @@
             return;
         } else if (e.key === "Enter") {
             // Buttons are pressed with enter, and holding it would also affect the text
-            if (editor.placing || e.repeat || e.target instanceof HTMLButtonElement) return;
-            const editable = findEditable();
+            if (e.repeat || e.target instanceof HTMLButtonElement) return;
+            const { editable } = editor;
             if (!editable) return;
             e.preventDefault();
             editingId = editable.id;
         } else if (e.key === "Backspace" || e.key === "Delete") {
-            if (!editor.placing) editor.removeSelected();
+            if (editor.canEditSelection) editor.removeSelected();
         } else if (e.key in arrows) {
             if (e.target instanceof HTMLInputElement && e.target.type === "radio") return;
             e.preventDefault();

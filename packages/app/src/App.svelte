@@ -2,6 +2,7 @@
     import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
     import Canvas from "./components/canvas/Canvas.svelte";
+    import MenuState from "./components/MenuState.svelte";
     import Sidebar from "./components/layout/Sidebar.svelte";
     import Palette from "./components/panels/Palette.svelte";
     import Properties from "./components/panels/Properties.svelte";
@@ -37,6 +38,8 @@
         if (!isTextField(e.target)) e.preventDefault();
     }}
 />
+
+<MenuState />
 
 <div class="flex h-screen flex-col">
     <div class="flex min-h-0 flex-1">
