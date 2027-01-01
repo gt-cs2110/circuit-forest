@@ -233,6 +233,12 @@ impl MiddleRepr {
         }
         let first = self.order.iter().copied().find(|key| changed.contains(key));
 
+        // Remove components from every circuit before adding any,
+        // since subcircuits could temporarily form a loop otherwise.
+        for (key, delta) in &remaining {
+            MiddleCircuit { repr: self, key: *key }.remove_changed_components(delta);
+        }
+
         // NOTE: This is quadratic but in the number of circuits in the delta which
         // is not gonna be more than like 2 or 3
         while !remaining.is_empty() {
@@ -252,6 +258,20 @@ impl MiddleRepr {
 }
 
 impl MiddleCircuit<'_> {
+    /// Remove the components which a delta changes.
+    fn remove_changed_components(&mut self, delta: &CircuitDelta) {
+        // Sort for consistency
+        let mut keys: Vec<_> = delta.components.keys().collect();
+        keys.sort_unstable();
+
+        for k in keys {
+            if self.has_component(k) {
+                self.remove_component(k).expect("component should exist");
+            }
+        }
+    }
+
+    /// Apply a delta after [`MiddleCircuit::remove_changed_components`].
     fn apply(&mut self, delta: CircuitDelta) {
         if let Some(name) = delta.name {
             let area = &mut self.repr.physical[self.key];
@@ -262,14 +282,6 @@ impl MiddleCircuit<'_> {
         // Sort for consistency
         let mut components: Vec<_> = delta.components.into_iter().collect();
         components.sort_unstable_by_key(|&(k, _)| k);
-
-        // Remove components before wire changes, then add components
-        // after wires change so that the wire splits stay correct
-        for &(k, _) in &components {
-            if self.has_component(k) {
-                self.remove_component(k).expect("component should exist");
-            }
-        }
 
         // Some wires might have already changed from removing components
         let wire_set = self.get_wire_set();
@@ -283,6 +295,7 @@ impl MiddleCircuit<'_> {
             self.add_wire(w);
         }
 
+        // Add components after wires change so that the wire splits stay correct
         for (k, component) in components {
             let Some(component) = component else { continue };
             let props = self.construct_component(component.as_args())
@@ -429,6 +442,35 @@ mod tests {
         repr.rename_circuit(ck, "B").unwrap();
         assert!(repr.commit());
         assert!(!repr.can_redo());
+    }
+
+    #[test]
+    fn moves_subcircuits_without_loops() {
+        fn sub(key: CircuitKey) -> AddComponentArgs<'static> {
+            AddComponentArgs::unlabeled(Subcircuit::new(key), (10, 10))
+        }
+
+        for [x, y, z] in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+            let mut repr = MiddleRepr::new();
+            let keys = ["A", "B", "C"].map(|name| repr.add_circuit(name));
+            let [x, y, z] = [keys[x], keys[y], keys[z]];
+
+            let y_in_x = repr.circuit(x).add_component(sub(y)).unwrap();
+            repr.circuit(y).add_component(sub(z)).unwrap();
+            repr.clear_history();
+            let before = state(&mut repr);
+
+            // This would be a loop if x still contained y:
+            repr.circuit(x).remove_component(y_in_x).unwrap();
+            repr.circuit(z).add_component(sub(x)).unwrap();
+            repr.commit();
+            let after = state(&mut repr);
+
+            repr.undo();
+            assert_eq!(state(&mut repr), before);
+            repr.redo();
+            assert_eq!(state(&mut repr), after);
+        }
     }
 
     #[test]
