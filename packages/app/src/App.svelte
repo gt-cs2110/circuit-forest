@@ -26,7 +26,7 @@
     );
     $effect(() => {
         getCurrentWindow()
-            .setTitle(`${editor.fileName} - CircuitSim`)
+            .setTitle(`${editor.dirty ? "• " : ""}${editor.fileName} - CircuitSim`)
             .catch((e) => editor.showError(e));
     });
     onMount(() => {

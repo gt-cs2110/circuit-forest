@@ -64,6 +64,10 @@ class Editor {
     #project: Project;
     #viewports = new Map<CircuitId, Viewport>();
     #path = $state<string | null>(null);
+    #revision = $state<bigint>();
+    #savedRevision = $state<bigint>();
+    /** Whether something is typed in a field which is still focused. */
+    #uncommitted = $state(false);
     #leaving = false;
     #errorTimeout: ReturnType<typeof setTimeout> | undefined;
 
@@ -81,7 +85,7 @@ class Editor {
     defaultBitsize = $state(1);
     zoomLevel = $state(0);
     canvasSize = $state.deep({ width: 0, height: 0 });
-    dirty = $state(false);
+    dirty = $derived(this.#uncommitted || this.#revision !== this.#savedRevision);
     error = $state<string | null>(null);
 
     selectedComponents = $derived(
@@ -125,6 +129,7 @@ class Editor {
         const circuit = this.#project.addCircuit();
         this.#project.clearHistory();
         this.show(circuit);
+        this.#savedRevision = this.#revision;
     }
 
     // SIMULATION
@@ -244,19 +249,21 @@ class Editor {
         }
         // Everything typed in a field is committed together when leaving it
         // Avoids a billion commits from happening while editing labels
-        if (!isTextField(document.activeElement)) this.#project.commit();
-        this.dirty = true;
+        if (isTextField(document.activeElement)) this.#uncommitted = true;
+        else this.commit();
         this.show(this.circuit.id);
         return true;
     }
 
     commit() {
         this.#project.commit();
+        this.#uncommitted = false;
         this.#updateHistory();
     }
     #updateHistory() {
         this.canUndo = this.#project.canUndo();
         this.canRedo = this.#project.canRedo();
+        this.#revision = this.#project.revision();
     }
     undo() {
         if (this.canUndo) this.#travel(() => this.#project.undo());
@@ -268,7 +275,6 @@ class Editor {
     #travel(run: () => CircuitId | undefined) {
         const index = this.circuits.findIndex((c) => c.id === this.circuit.id);
         const changed = run();
-        this.dirty = true;
 
         // The current circuit might have been removed
         const circuits = this.#project.circuits();
@@ -473,7 +479,7 @@ class Editor {
             this.#viewports.clear();
             this.placing = null;
             this.show(project.circuits()[0].id);
-            this.dirty = false;
+            this.#savedRevision = this.#revision;
         } catch (e) {
             this.showError(e);
         }
@@ -481,10 +487,12 @@ class Editor {
     /** Saves to the current file, or to one the user selects if there isn't one or `choosePath` is set. */
     async save(choosePath = false) {
         try {
+            // This can change while the dialog is open
+            const revision = this.#revision;
             const path = await saveFile(this.#project.toSim(), this.#path, choosePath);
             if (path === null) return;
             this.#path = path;
-            this.dirty = false;
+            this.#savedRevision = revision;
         } catch (e) {
             this.showError(e);
         }

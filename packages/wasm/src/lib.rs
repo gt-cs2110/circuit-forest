@@ -159,6 +159,11 @@ impl Project {
         self.repr.can_redo()
     }
 
+    /// Identifies the state as of the last commit. Undo and redo return to the same revisions.
+    pub fn revision(&self) -> u64 {
+        self.repr.revision()
+    }
+
     /// Undoes the last commit, returning the circuit whose contents or name changed (if any).
     pub fn undo(&mut self) -> Result<Option<Ts<CircuitId>>> {
         Ok(self.repr.undo().map(|k| CircuitId::from(k).into_ts()).transpose()?)

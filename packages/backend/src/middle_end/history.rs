@@ -97,6 +97,7 @@ impl CircuitArea {
 /// Batch of changes to the order and contents of circuits.
 #[derive(Debug)]
 struct Delta {
+    revision: u64,
     order: Option<Vec<CircuitKey>>,
     circuits: Vec<(CircuitKey, CircuitDelta)>,
 }
@@ -111,6 +112,15 @@ pub(super) struct History {
     undo: Vec<Delta>,
     redo: Vec<Delta>,
     order: Option<Vec<CircuitKey>>,
+    revision: u64,
+    /// Highest revision used so far.
+    last_revision: u64,
+}
+impl History {
+    fn start_revision(&mut self) {
+        self.last_revision += 1;
+        self.revision = self.last_revision;
+    }
 }
 
 impl MiddleRepr {
@@ -119,6 +129,7 @@ impl MiddleRepr {
         self.take_changes();
         self.history.undo.clear();
         self.history.redo.clear();
+        self.history.start_revision();
     }
 
     /// Groups every edit since the last commit into a single `Delta` on the undo stack.
@@ -132,6 +143,7 @@ impl MiddleRepr {
 
         self.history.undo.push(delta);
         self.history.redo.clear();
+        self.history.start_revision();
         true
     }
 
@@ -142,6 +154,11 @@ impl MiddleRepr {
     /// Whether there is a commit to redo.
     pub fn can_redo(&self) -> bool {
         !self.history.redo.is_empty()
+    }
+
+    /// Identifies the state as of the last commit. Undo and redo return to the same revisions.
+    pub fn revision(&self) -> u64 {
+        self.history.revision
     }
 
     /// Undoes the last commit, if there is one. Commits first.
@@ -175,6 +192,7 @@ impl MiddleRepr {
     /// Take the changes to every circuit since the last commit.
     fn take_changes(&mut self) -> Delta {
         Delta {
+            revision: self.history.revision,
             order: self.history.order.take().filter(|order| *order != self.order),
             circuits: self.physical.iter_mut()
                 .map(|(key, area)| (key, area.take_changes()))
@@ -187,7 +205,7 @@ impl MiddleRepr {
     ///
     /// This returns the opposite delta and the first circuit which changed.
     fn apply(&mut self, delta: Delta) -> (Delta, Option<CircuitKey>) {
-        let Delta { order, circuits: mut remaining } = delta;
+        let Delta { revision, order, circuits: mut remaining } = delta;
 
         let mut changed: BTreeSet<_> = remaining.iter().map(|&(key, _)| key).collect();
         if let Some(order) = order {
@@ -209,7 +227,9 @@ impl MiddleRepr {
             MiddleCircuit { repr: self, key }.apply(delta);
         }
 
-        (self.take_changes(), first)
+        let opposite = self.take_changes();
+        self.history.revision = revision;
+        (opposite, first)
     }
 }
 
@@ -391,6 +411,29 @@ mod tests {
         repr.rename_circuit(ck, "B").unwrap();
         assert!(repr.commit());
         assert!(!repr.can_redo());
+    }
+
+    #[test]
+    fn returns_to_revisions() {
+        let mut repr = MiddleRepr::new();
+        let ck = repr.add_circuit("A");
+        repr.clear_history();
+        let first = repr.revision();
+
+        repr.rename_circuit(ck, "B").unwrap();
+        repr.commit();
+        let second = repr.revision();
+        assert_ne!(first, second);
+        repr.undo();
+        assert_eq!(repr.revision(), first);
+        repr.redo();
+        assert_eq!(repr.revision(), second);
+
+        // Revisions which can't be redone aren't used again:
+        repr.undo();
+        repr.rename_circuit(ck, "C").unwrap();
+        repr.commit();
+        assert!(![first, second].contains(&repr.revision()));
     }
 
     #[test]
