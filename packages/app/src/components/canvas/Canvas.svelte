@@ -520,6 +520,9 @@
             if (e.key === "+") {
                 e.preventDefault();
                 zoomIn();
+            } else if (e.key.toLowerCase() === "y" && (isMac ? e.metaKey : e.ctrlKey)) {
+                e.preventDefault();
+                handleHistory("redo");
             }
             return;
         }
