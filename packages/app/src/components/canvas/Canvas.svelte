@@ -894,9 +894,11 @@
                 "
                 onpointerdown={(e) => e.stopPropagation()}
                 onkeydown={(e) => {
-                    if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
-                    // Holding the enter that started this would replace the text
-                    if (e.key === "Enter" && e.repeat) e.preventDefault();
+                    if (e.isComposing || (e.key === "Enter" && e.shiftKey)) return;
+                    if (e.key !== "Enter" && e.key !== "Escape") return;
+                    e.preventDefault();
+                    // The enter that started this could still be held
+                    if (!e.repeat) e.currentTarget.blur();
                 }}
                 onblur={() => (editingId = null)}
                 {@attach (field) => {
