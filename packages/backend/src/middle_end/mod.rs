@@ -71,6 +71,7 @@ struct CircuitArea {
     /// Changes since the last commit.
     ///
     /// Changes to wires are tracked by the wire set.
+    /// They are added to the `CircuitDelta` when a commit is made.
     changes: history::CircuitDelta
 }
 impl std::fmt::Debug for CircuitArea {
