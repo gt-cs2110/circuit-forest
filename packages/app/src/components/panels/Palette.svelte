@@ -21,9 +21,11 @@
 
     let search = $state("");
     const query = $derived(search.trim().toLowerCase());
-    const results = $derived(
-        categories.flatMap((c) => c.items).filter((i) => i.name.toLowerCase().includes(query)),
-    );
+    const results = $derived.by(() => {
+        const index = (item: { name: string }) => item.name.toLowerCase().indexOf(query);
+        const matches = categories.flatMap((c) => c.items).filter((i) => index(i) >= 0);
+        return [...matches.filter((i) => index(i) === 0), ...matches.filter((i) => index(i) > 0)];
+    });
 
     let input: HTMLInputElement;
     let list: HTMLElement;
@@ -88,10 +90,9 @@
                 aria-pressed={placing}
                 class={[
                     "flex aspect-square cursor-pointer flex-col items-center border py-1 text-xs",
-                    placing
+                    placing || item === match
                         ? "border-primary bg-primary/10"
                         : "bg-panel-light hover:border-primary",
-                    item === match && "border-primary",
                 ]}
                 onclick={() => editor.togglePlacing(props)}
             >
