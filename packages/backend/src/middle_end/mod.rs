@@ -334,6 +334,13 @@ impl MiddleCircuit<'_> {
     fn construct_component(&self, args: AddComponentArgs<'_>) -> Result<ComponentProps, ReprEditErr> {
         let AddComponentArgs { inner, label, label_location, origin } = args;
         if let PhysicalComponentEnum::Subcircuit(sub) = inner {
+            // Reject pointing to deleted circuits
+            // Removed circuits can still use other removed circuits, but circuits
+            // in `order` should not
+            let order = &self.repr.order;
+            if order.contains(&self.key) && !order.contains(&sub.key()) {
+                return Err(ReprEditErr::CircuitDoesNotExist);
+            }
             check_subcircuit_loop(&self.repr.engine.graphs, self.key, sub.key())?;
         }
 
@@ -690,7 +697,7 @@ impl MiddleCircuit<'_> {
 #[cfg(test)]
 mod tests {
     use crate::bitarr;
-    use crate::middle_end::func::{Constant, Handedness, TriState};
+    use crate::middle_end::func::{Constant, Handedness, Subcircuit, TriState};
     use crate::middle_end::func::Pin;
     use crate::middle_end::func::Tunnel;
 
@@ -1009,6 +1016,28 @@ mod tests {
         repr.rename_circuit(a, "A").unwrap();
         repr.rename_circuit(a, "C").unwrap();
         assert_eq!(circuit_names(&repr), ["C", "B"]);
+    }
+
+    #[test]
+    fn middle_repr_rejects_removed_subcircuits() {
+        let mut repr = MiddleRepr::new();
+        let [a, b] = ["A", "B"].map(|name| repr.add_circuit(name));
+        repr.clear_history();
+
+        let args = AddComponentArgs::unlabeled(Subcircuit::new(b), (10, 10));
+        repr.remove_circuit(b).unwrap();
+        repr.commit();
+
+        // B still exists internally because it can be restored:
+        assert!(matches!(repr.circuit(a).add_component(args), Err(ReprEditErr::CircuitDoesNotExist)));
+        repr.undo();
+        let component = repr.circuit(a).add_component(args).unwrap();
+        repr.circuit(a).remove_component(component).unwrap();
+        repr.remove_circuit(b).unwrap();
+
+        // B doesn't exist at all after this:
+        repr.clear_history();
+        assert!(matches!(repr.circuit(a).batch_add([args], []), Err(ReprEditErr::CircuitDoesNotExist)));
     }
 
     #[test]

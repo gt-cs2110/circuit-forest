@@ -474,6 +474,25 @@ mod tests {
     }
 
     #[test]
+    fn restores_removed_circuits_using_each_other() {
+        let mut repr = MiddleRepr::new();
+        let [_, b, c] = ["A", "B", "C"].map(|name| repr.add_circuit(name));
+        repr.clear_history();
+
+        let args = AddComponentArgs::unlabeled(Subcircuit::new(c), (10, 10));
+        repr.circuit(b).add_component(args).unwrap();
+        repr.remove_circuit(b).unwrap();
+        repr.remove_circuit(c).unwrap();
+        repr.commit();
+
+        repr.undo();
+        assert_eq!(names(&repr), ["A", "B", "C"]);
+        assert_eq!(repr.circuit(b).get_components().count(), 0);
+        repr.redo();
+        assert_eq!(names(&repr), ["A"]);
+    }
+
+    #[test]
     fn returns_to_revisions() {
         let mut repr = MiddleRepr::new();
         let ck = repr.add_circuit("A");
