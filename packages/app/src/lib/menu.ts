@@ -10,6 +10,8 @@ export type MenuAction =
     | "new-circuit"
     | "duplicate-circuit"
     | "delete-circuit"
+    | "next-circuit"
+    | "previous-circuit"
     | "zoom-reset"
     | "zoom-in"
     | "zoom-out";

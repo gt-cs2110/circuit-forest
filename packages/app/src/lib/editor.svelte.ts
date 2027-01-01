@@ -153,6 +153,11 @@ class Editor {
         }
     }
 
+    /** Switches to the circuit some number of tabs away, wrapping around at the ends. */
+    showAdjacent(step: number) {
+        const index = this.circuits.findIndex((c) => c.id === this.circuit.id);
+        this.show(this.circuits.at((index + step) % this.circuits.length)!.id);
+    }
     addCircuit() {
         this.#edit(() => this.show(this.#project.addCircuit()));
     }

@@ -23,9 +23,15 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let delete = item("delete", "Delete", None)?;
     let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
 
-    let new_circuit = item("new-circuit", "New Circuit", None)?;
+    let new_circuit = item("new-circuit", "New Circuit", Some("CmdOrCtrl+T"))?;
     let duplicate_circuit = item("duplicate-circuit", "Duplicate Circuit", None)?;
     let delete_circuit = item("delete-circuit", "Delete Circuit", None)?;
+    let next_circuit = item("next-circuit", "Next Circuit", Some("Ctrl+Tab"))?;
+    let previous_circuit = item(
+        "previous-circuit",
+        "Previous Circuit",
+        Some("Ctrl+Shift+Tab"),
+    )?;
 
     // These zoom the canvas. The whole interface has a separate setting in the app.
     let zoom_reset = item("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?;
@@ -66,8 +72,10 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &[
             &new_circuit,
             &duplicate_circuit,
-            &separator,
             &delete_circuit,
+            &separator,
+            &next_circuit,
+            &previous_circuit,
         ],
     )?;
 

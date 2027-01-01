@@ -48,6 +48,15 @@
         commitFocused();
         action();
     }
+    function showAdjacent(step: number) {
+        runCircuitAction(() => editor.showAdjacent(step));
+    }
+    /** On macOS, a focused webview takes Ctrl+Tab before the native menu can. */
+    function handleKeyDown(e: KeyboardEvent) {
+        if (e.key !== "Tab" || !e.ctrlKey || e.metaKey || e.altKey) return;
+        e.preventDefault();
+        showAdjacent(e.shiftKey ? -1 : 1);
+    }
     onMount(() =>
         onMenu({
             "new-circuit": () => runCircuitAction(() => editor.addCircuit()),
@@ -57,6 +66,8 @@
                 runCircuitAction(() => {
                     if (editor.circuits.length > 1) editor.removeCircuit(editor.circuit);
                 }),
+            "next-circuit": () => showAdjacent(1),
+            "previous-circuit": () => showAdjacent(-1),
         }),
     );
 
@@ -128,6 +139,8 @@
         return 0;
     }
 </script>
+
+<svelte:window onkeydown={handleKeyDown} />
 
 <div class="flex h-9 shrink-0 border-b bg-panel-dark text-sm">
     <HorizontalScroll>
