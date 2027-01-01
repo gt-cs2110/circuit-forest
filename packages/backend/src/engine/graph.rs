@@ -5,14 +5,14 @@
 //! - [`ValueNode`]: Nodes which represent wires
 //! - [`FunctionNode`]: Nodes which represent components
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::num::NonZero;
-use std::ops::{Index, IndexMut};
+use std::ops::{Index, IndexMut, Range};
 
-use slotmap::{SecondaryMap, SlotMap, new_key_type};
+use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 
 use crate::engine::{CircuitGraphMap, CircuitKey};
-use crate::engine::func::{Component, ComponentFn, PortProperties};
+use crate::engine::func::{Component, ComponentFn, PortBit, PortProperties, PortType};
 
 new_key_type! {
     /// Key type for maps to values.
@@ -80,6 +80,11 @@ impl FunctionNode {
         
         Self { func, links, port_props, order: None }
     }
+
+    /// Gets an iterator of all the ports, providing each port's properties and the linked value key.
+    pub fn port_iter(&self) -> impl DoubleEndedIterator<Item = (&PortProperties, Option<ValueKey>)> {
+        std::iter::zip(&self.port_props, self.links.iter().copied())
+    }
 }
 
 /// A circuit structure.
@@ -93,7 +98,7 @@ pub struct CircuitGraph {
     /// A map which indicates how many times a subcircuit is referenced in this graph.
     /// 
     /// Note that a circuit should not be deleted unless they have no references.
-    subcircuit_refs: SecondaryMap<CircuitKey, usize>
+    subcircuit_refs: SparseSecondaryMap<CircuitKey, usize>
 }
 impl CircuitGraph {
     /// Adds a new value node to the graph and returns its index.
@@ -170,6 +175,71 @@ impl CircuitGraph {
         self.values[key].bitsize = reduce(bitsize_it);
     }
 
+    /// Checks whether a function port is [`Passive`].
+    ///
+    /// [`Passive`]: crate::engine::func::PortType::Passive
+    pub fn is_passive(&self, port: FunctionPort) -> bool {
+        self.functions[port.gate].port_props[port.index].ty == PortType::Passive
+    }
+    /// Checks whether a value node is connected to any [`Passive`] ports.
+    ///
+    /// [`Passive`]: crate::engine::func::PortType::Passive
+    pub fn has_passive_link(&self, key: ValueKey) -> bool {
+        self.values[key].links.iter().any(|&p| self.is_passive(p))
+    }
+
+    /// Finds the nets of all value nodes connected to `start` through passive ports.
+    ///
+    /// This returns the range of bit indices assigned to each connected value node (ranges),
+    /// and the net each bit index belongs to (roots).
+    pub(crate) fn find_nets(&self, start: ValueKey) -> (SparseSecondaryMap<ValueKey, Range<usize>>, Vec<usize>) {
+        use slotmap::sparse_secondary::Entry;
+
+        let mut n_bits = self[start].bitsize.map_or(0, usize::from);
+        let mut ranges = SparseSecondaryMap::from_iter([(start, 0..n_bits)]);
+        let mut gates = SparseSecondaryMap::new(); // set of traversed gates
+        
+        // BFS
+        let mut nodes = VecDeque::from([start]);
+        while let Some(node) = nodes.pop_front() {
+            for &p in &self[node].links {
+                if !self.is_passive(p) || gates.insert(p.gate, ()).is_some() { continue; }
+
+                for (props, link) in self[p.gate].port_iter() {
+                    if props.ty == PortType::Passive
+                        && let Some(m) = link
+                        // Value nodes with mismatched bitsizes aren't part of a net.
+                        && let Some(bitsize) = self[m].bitsize
+                        && let Some(Entry::Vacant(e)) = ranges.entry(m)
+                    {
+                        let start = n_bits;
+                        n_bits += usize::from(bitsize);
+                        e.insert(start..n_bits);
+                        nodes.push_back(m);
+                    }
+                }
+            }
+        }
+
+        // Group the bits which passive components connect into nets
+        let mut nets = UnionFind::new(n_bits);
+        for (gate, _) in gates {
+            let bit_index = |PortBit { index, bit }| {
+                self[gate].links[index]
+                    .and_then(|n| ranges.get(n))
+                    .map(|range| range.start + usize::from(bit))
+            };
+            for (a, b) in self[gate].func.passive_links() {
+                if let Some((a, b)) = Option::zip(bit_index(a), bit_index(b)) {
+                    nets.union(a, b);
+                }
+            }
+        }
+        let roots = (0..n_bits).map(|b| nets.find(b)).collect();
+
+        (ranges, roots)
+    }
+
     /// Connect a value node to a function port.
     /// 
     /// If connecting the port required dislodging a different value key,
@@ -186,7 +256,7 @@ impl CircuitGraph {
     /// 
     /// This returns the value key that was disconnected (if one exists).
     pub fn disconnect(&mut self, port: FunctionPort) -> Option<ValueKey> {
-        let old_port = self.functions[port.gate].links[port.index];
+        let old_port = self.functions[port.gate].links[port.index].take();
         // If there was something there, remove it from the other side:
         if let Some(node) = old_port {
             let result = self.values[node].links.remove(&port);
@@ -199,11 +269,7 @@ impl CircuitGraph {
     /// Clears all ports from a function node.
     pub fn clear_edges(&mut self, gate: FunctionKey) {
         for index in 0..self.functions[gate].links.len() {
-            let Some(node) = self.functions[gate].links[index].take() else { continue };
-
-            let result = self.values[node].links.remove(&FunctionPort { gate, index });
-            debug_assert!(result, "Gate should've been removed from assigned value node");
-            self.recalculate_bitsize(node);
+            self.disconnect(FunctionPort { gate, index });
         }
     }
 
@@ -273,6 +339,29 @@ impl Default for CircuitGraph {
         }
     }
 }
+/// Disjoint set over `0..n`.
+struct UnionFind {
+    parent: Vec<usize>
+}
+impl UnionFind {
+    fn new(n: usize) -> Self {
+        Self { parent: (0..n).collect() }
+    }
+
+    fn find(&mut self, mut x: usize) -> usize {
+        while self.parent[x] != x {
+            self.parent[x] = self.parent[self.parent[x]];
+            x = self.parent[x];
+        }
+        x
+    }
+
+    fn union(&mut self, a: usize, b: usize) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        self.parent[ra] = rb;
+    }
+}
+
 impl Index<ValueKey> for CircuitGraph {
     type Output = ValueNode;
 
@@ -347,6 +436,21 @@ mod tests {
 
         // Verify value2 was removed
         assert!(!graph.values.contains_key(value2));
+    }
+
+    #[test]
+    fn test_disconnect() {
+        let mut graph = CircuitGraph::default();
+        let value = graph.add_value();
+        let gate = graph.add_function(FunctionNode::new(ComponentFn::Not(Not::new(8)), &Default::default()));
+        let port = FunctionPort { gate, index: 0 };
+
+        graph.connect(value, port);
+        graph.disconnect(port);
+
+        // Both sides of the link should be cleared
+        assert!(graph[value].links.is_empty());
+        assert_eq!(graph[gate].links[0], None);
     }
 
     #[test]

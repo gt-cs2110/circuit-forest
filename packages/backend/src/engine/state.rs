@@ -11,9 +11,9 @@ use std::ops::{Index, IndexMut};
 use slotmap::{SecondaryMap, SparseSecondaryMap};
 use slotmap::secondary::Entry;
 
-use crate::bitarray::{bitarr, BitArray};
-use crate::engine::{CircuitGraphMap, CircuitKey, FunctionKey, FunctionPort, ValueKey};
-use crate::engine::func::{Component, ComponentFn, PortType, PortUpdate, RunContext};
+use crate::bitarray::{bitarr, BitArray, BitState};
+use crate::engine::{CircuitGraph, CircuitGraphMap, CircuitKey, FunctionKey, FunctionPort, ValueKey};
+use crate::engine::func::{Component, ComponentFn, PortUpdate, RunContext};
 
 /// Issues which can occur to a value node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, strum::Display)]
@@ -71,7 +71,10 @@ impl CircuitState {
         // All values need to be recomputed.
         state.transient.values.extend({
             graph.values.keys()
-                .map(|k| (k, PropagationState { recalculate: RecalcState::RecalcPass }))
+                .map(|k| (k, PropagationState {
+                    recalculate: true,
+                    force_pass: true
+                }))
         });
         state.propagate(graphs, key);
 
@@ -131,52 +134,21 @@ impl CircuitState {
                 }
                 return false;
             }
-            // 1. Update circuit state at start of cycle, save functions to waken in frontier
-            for (node, PropagationState { recalculate }) in std::mem::take(&mut self.transient.values) {
-                // Remove issues b/c of update
-                self[node].clear_issues();
-                
-                // Iterator of all port values
-                // We join them using a join algorithm.
-                // If the value changes after this join, 
-                // then we know we should propagate the update to the function.
 
-                let mut propagate_update = true;
-                if matches!(recalculate, RecalcState::Recalc | RecalcState::RecalcPass) {
-                    let result = match graph[node].bitsize {
-                        Some(s) => {
-                            // Get all port values feeding into value
-                            let feed_it = graph[node].links.iter()
-                                .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
-                                .map(|&p| self.get_port_value(p));
-                            // Find value and short circuit status
-                            let (result, short) = feed_it.fold(
-                                (bitarr![Z; s], false),
-                                |(array, short), current| (
-                                    array.join(current),
-                                    short || array.shorts_on(current)
-                                )
-                            );
+            // 1. Update value state (+ travel through passive ports) at start of iteration.
+            //     Save functions to awaken in the second pass.
+            let mut batch = std::mem::take(&mut self.transient.values);
+            while let Some((node, &ps)) = batch.iter().next() {
+                let updated = match graph[node].bitsize.is_some() && graph.has_passive_link(node) {
+                    true => self.resolve_net(graph, node, &mut batch),
+                    false => match self.resolve_value(graph, node, ps) {
+                        true => vec![node],
+                        false => vec![]
+                    }
+                };
+                batch.remove(node);
 
-                            if short {
-                                self[node].add_issue(ValueIssue::ShortCircuit);
-                            }
-                            result
-                        },
-                        None => {
-                            if !graph[node].links.is_empty() {
-                                self[node].add_issue(ValueIssue::MismatchedBitsizes);
-                            }
-                            BitArray::new()
-                        }
-                    };
-
-                    propagate_update = matches!(recalculate, RecalcState::RecalcPass)
-                        || self.get_node_value(node) != result;
-                    self[node].value = result;
-                }
-
-                if propagate_update {
+                for node in updated {
                     self.transient.functions.extend({
                         graph[node].links.iter()
                             .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_input())
@@ -184,41 +156,48 @@ impl CircuitState {
                     });
                 }
             }
-            // 2. For all functions to waken, apply function and save triggers for next cycle
+
+            // 2. Update all function states by applying the function.
+            //    Save value states to update for the next iteration.
             for gate_idx in std::mem::take(&mut self.transient.functions) {
                 let gate = &graph[gate_idx];
                 let state = &mut self.functions[gate_idx];
 
-                // Update inputs:
+                // Update all input values in function state:
                 let old_values = state.ports.clone();
-                let it = gate.links.iter()
-                    .zip(&gate.port_props)
-                    .zip(&mut state.ports);
-                for ((&port, props), port_value) in it {
-                    if matches!(props.ty, PortType::Output) { continue; }
-                    // Update inputs and inouts
-                    // Replace any disconnected ports and mismatched bitsizes with floating
-                    *port_value = port
-                        .filter(|&n| graph[n].bitsize == Some(props.bitsize))
-                        .map(|n| self.values[n].get_value())
-                        .unwrap_or_else(|| bitarr![Z; props.bitsize]);
+                for ((props, port), port_value) in gate.port_iter().zip(&mut state.ports) {
+                    // Update inputs
+                    if props.ty.accepts_input() {
+                        // Replace any disconnected ports and mismatched bitsizes with floating
+                        *port_value = port
+                            .filter(|&n| graph[n].bitsize == Some(props.bitsize))
+                            .map_or_else(
+                                || bitarr![Z; props.bitsize],
+                                |n| self.values[n].get_value()
+                            );
+                    }
                 }
                 
+                // Apply function:
                 let ctx = RunContext {
                     graphs,
                     old_ports: &old_values,
                     new_ports: &state.ports,
                     inner_state: state.inner.as_mut()
                 };
+                // Push outputs:
                 for PortUpdate { index, value } in gate.func.run(ctx) {
-                    // Push outputs:
                     debug_assert!(graph[gate_idx].port_props[index].ty.accepts_output(), "Input port cannot be updated");
                     debug_assert_eq!(graph[gate_idx].port_props[index].bitsize, value.len(), "Expected value to have matching bitsize");
+                    // Only trigger value update if value changed:
                     if self[gate_idx].ports[index] != value {
                         self[gate_idx].ports[index] = value;
                         
                         if let Some(sink_idx) = graph[gate_idx].links[index] {
-                            self.transient.insert(sink_idx, RecalcState::Recalc);
+                            self.transient.insert(sink_idx, PropagationState {
+                                recalculate: true,
+                                force_pass: false
+                            });
                         }
                     }
                 }
@@ -227,6 +206,152 @@ impl CircuitState {
             iteration += 1;
         }
         true
+    }
+
+    /// Recalculates a value node which is not connected to any passive ports.
+    ///
+    /// This returns whether the update should propagate to the node's readers.
+    fn resolve_value(&mut self, graph: &CircuitGraph, node: ValueKey, ps: PropagationState) -> bool {
+        // Clear node errors, since update may have invalidated them:
+        self[node].clear_issues();
+
+        let (m_new_value, changed) = ps.run_update(self[node].value, || {
+            match graph[node].bitsize {
+                Some(s) => {
+                    // Get all port values feeding into value
+                    let feed_it = graph[node].links.iter()
+                        .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
+                        .map(|&p| self.get_port_value(p));
+                    // Find value and short circuit status
+                    let (result, short) = feed_it.fold(
+                        (bitarr![Z; s], false),
+                        |(array, short), current| (
+                            array.join(current),
+                            short || array.shorts_on(current)
+                        )
+                    );
+
+                    if short {
+                        self[node].add_issue(ValueIssue::ShortCircuit);
+                    }
+                    result
+                },
+                None => {
+                    if !graph[node].links.is_empty() {
+                        self[node].add_issue(ValueIssue::MismatchedBitsizes);
+                    }
+                    BitArray::new()
+                }
+            }
+        });
+        if let Some(nv) = m_new_value {
+            self[node].value = nv;
+        }
+        changed
+    }
+
+    /// Recalculates `start` and all value nodes connected to it through passive ports (e.g., splitters).
+    ///
+    /// Value node bits are grouped into nets, each net is resolved at once from all drivers across all of its value nodes.
+    ///
+    /// This returns the value nodes whose updates should propagate to their readers
+    /// and extends `resolved` with all recalculated value nodes.
+    fn resolve_net(
+        &mut self,
+        graph: &CircuitGraph,
+        start: ValueKey,
+        batch: &mut SparseSecondaryMap<ValueKey, PropagationState>,
+    ) -> Vec<ValueKey> {
+        let (ranges, roots) = graph.find_nets(start);
+
+        // Resolve each net's value (forcing then normal driving)
+        // root --> value
+        let mut net_states = vec![NetState::default(); roots.len()];
+        
+        // If any of the nodes require recalculation, then recalculate entire net:
+        let should_recalc = ranges.keys()
+            .any(|n| batch.get(n).is_some_and(|ps| ps.recalculate));
+        for node in ranges.keys() {
+            let value = self.get_node_value(node);
+
+            let mut drive = |value| {
+                for (&b, st) in std::iter::zip(&roots[ranges[node].clone()], value) {
+                    net_states[b].drive(st);
+                }
+            };
+            match should_recalc {
+                true => {
+                    graph[node].links.iter()
+                        .filter(|p| graph[p.gate].port_props[p.index].ty.accepts_output())
+                        .map(|&p| self.get_port_value(p))
+                        .for_each(drive);
+                },
+                false => drive(value)
+            }
+        }
+
+        // Update each value node from its nets
+        let updated = ranges.keys()
+            .filter(|&node| {
+                self[node].clear_issues();
+        
+                let ps = PropagationState {
+                    recalculate: should_recalc,
+                    force_pass: batch.get(node).is_some_and(|ps| ps.force_pass),
+                };
+                let (m_new_value, changed) = ps.run_update(self[node].value, || {
+                    let root_slice = &roots[ranges[node].clone()];
+                    
+                    let result: BitArray = root_slice.iter().map(|&b| net_states[b].value).collect();
+                    if root_slice.iter().any(|&b| net_states[b].short) {
+                        self[node].add_issue(ValueIssue::ShortCircuit);
+                    }
+        
+                    result
+                });
+                if let Some(nv) = m_new_value {
+                    self[node].value = nv;
+                }
+
+                changed
+            })
+            .collect();
+
+        // Remove the nodes we've already evaluated as a part of this netting process.
+        batch.retain(|n, _| !ranges.contains_key(n));
+        updated
+    }
+}
+
+/// The resolved state of a single net (a set of bits connected by passive components).
+#[derive(Clone, Copy)]
+struct NetState {
+    /// The current value of the net.
+    value: BitState,
+    /// Whether the net short circuited.
+    short: bool
+}
+impl Default for NetState {
+    fn default() -> Self {
+        Self { value: BitState::Imped, short: false }
+    }
+}
+impl NetState {
+    /// Joins two bit states (equivalent to [`BitArray::join`] for a single bit).
+    /// 
+    /// This returns the joined value and whether the result short circuited.
+    fn join(a: BitState, b: BitState) -> (BitState, bool) {
+        match (a, b) {
+            (BitState::Imped, st) | (st, BitState::Imped) => (st, false),
+            (a, b) if a == b => (a, false),
+            _ => (BitState::Unk, true)
+        }
+    }
+    /// Joins a driver's value into this net (if this net's value isn't forced).
+    fn drive(&mut self, st: BitState) {
+        let (nv, short) = Self::join(self.value, st);
+        self.value = nv;
+        self.short |= short;
     }
 }
 
@@ -372,19 +497,21 @@ impl FunctionState {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum RecalcState {
-    /// Don't recalculate this value and only propagate values over.
-    Pass,
-    /// Recalculate this value and only propagate if the value changes.
-    Recalc,
-    /// Recalculate this value and always propagate the value over.
-    RecalcPass
-}
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PropagationState {
-    /// Determines how values should be updated and propagated.
-    pub(crate) recalculate: RecalcState,
+    /// Whether the specified value node should have its value recomputed.
+    recalculate: bool,
+    /// Whether its dependents should be updated even when the node itself does not update.
+    force_pass: bool,
+}
+impl PropagationState {
+    fn run_update<T: PartialEq>(self, cmp: T, f: impl FnOnce() -> T) -> (Option<T>, bool) {
+        let result = self.recalculate.then(f)
+            .filter(|r| r != &cmp); // only keep the result if it changed
+        let changed = self.force_pass || result.is_some();
+
+        (result, changed)
+    }
 }
 
 /// Temporary propagation state.
@@ -400,14 +527,11 @@ impl TransientState {
         self.values.is_empty() && self.functions.is_empty()
     }
 
-    fn insert(&mut self, k: ValueKey, recalculate: RecalcState) {
-        self.values.insert(k, PropagationState { recalculate });
+    fn insert(&mut self, k: ValueKey, ps: PropagationState) {
+        self.values.insert(k, ps);
     }
     pub fn mark_update(&mut self, k: ValueKey, recalculate: bool) {
-        self.insert(k, match recalculate {
-            true => RecalcState::RecalcPass,
-            false => RecalcState::Pass,
-        });
+        self.insert(k, PropagationState { recalculate, force_pass: true });
     }
 }
 impl std::fmt::Debug for TransientState {
