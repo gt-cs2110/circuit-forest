@@ -38,7 +38,7 @@
         type WireId,
     } from "@/lib/geometry";
     import { onMenu, showContextMenu } from "@/lib/menu";
-    import { zoomBy, zoomScale, zoomTo } from "@/lib/zoom";
+    import { zoomBy, zoomScale, zoomTo, zoomToFit } from "@/lib/zoom";
     import Combobox from "../fields/Combobox.svelte";
     import LiveTextarea from "../fields/LiveTextarea.svelte";
     import ComponentShape from "./ComponentShape.svelte";
@@ -402,6 +402,15 @@
     const zoomIn = () => zoomBy(1, pointer ?? undefined);
     const zoomOut = () => zoomBy(-1, pointer ?? undefined);
     const zoomReset = () => zoomTo(0, pointer ?? undefined);
+    function zoomFit() {
+        const items = container.querySelectorAll<SVGGElement>("[data-component], [data-wire]");
+        if (items.length === 0) return;
+        const boxes = [...items].map((item) => item.getBBox());
+        zoomToFit({
+            min: minPoint(boxes),
+            max: maxPoint(boxes.map((b) => ({ x: b.x + b.width, y: b.y + b.height }))),
+        });
+    }
 
     function handleDuplicate() {
         if (gesture || editor.placing) return;
@@ -425,6 +434,7 @@
             "zoom-in": zoomIn,
             "zoom-out": zoomOut,
             "zoom-reset": zoomReset,
+            "zoom-fit": zoomFit,
         }),
     );
 

@@ -16,7 +16,8 @@ export type MenuAction =
     | "previous-circuit"
     | "zoom-reset"
     | "zoom-in"
-    | "zoom-out";
+    | "zoom-out"
+    | "zoom-fit";
 
 /** Returns a clenaup function. */
 export function onMenu(handlers: Partial<Record<MenuAction, () => void>>) {

@@ -39,6 +39,7 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let zoom_reset = item("zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?;
     let zoom_in = item("zoom-in", "Zoom In", Some("CmdOrCtrl+="))?;
     let zoom_out = item("zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?;
+    let zoom_fit = item("zoom-fit", "Zoom to Fit", Some("CmdOrCtrl+9"))?;
 
     let create_file = |last: &dyn IsMenuItem<Wry>| {
         let items: [&dyn IsMenuItem<Wry>; 7] = [
@@ -53,8 +54,14 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         Submenu::with_items(app, "&File", true, &items)
     };
     let create_view = |fullscreen: &dyn IsMenuItem<Wry>| {
-        let items: [&dyn IsMenuItem<Wry>; 5] =
-            [&zoom_reset, &zoom_in, &zoom_out, &separator, fullscreen];
+        let items: [&dyn IsMenuItem<Wry>; 6] = [
+            &zoom_reset,
+            &zoom_in,
+            &zoom_out,
+            &zoom_fit,
+            &separator,
+            fullscreen,
+        ];
         Submenu::with_items(app, "&View", true, &items)
     };
 

@@ -1,8 +1,10 @@
-import type { Point } from "circuitsim-wasm";
-import { MAX_ZOOM, MIN_ZOOM } from "./consts";
+import type { Bounds, Point } from "circuitsim-wasm";
+import { FIT_MARGIN, GRID_SIZE, MAX_FIT_ZOOM, MAX_ZOOM, MIN_ZOOM } from "./consts";
 import { editor } from "./editor.svelte";
+import { midpoint } from "./geometry";
 
-export const zoomScale = (level: number) => 1.2 ** level;
+const ZOOM_STEP = 1.2;
+export const zoomScale = (level: number) => ZOOM_STEP ** level;
 
 const canvasCenter = (): Point => ({
     x: editor.canvasSize.width / 2,
@@ -22,4 +24,22 @@ export function zoomTo(level: number, anchor = canvasCenter()) {
 }
 export function zoomBy(delta: number, anchor?: Point) {
     zoomTo(editor.zoomLevel + delta, anchor);
+}
+/** Area is in pixels at 100% zoom. */
+export function zoomToFit({ min, max }: Bounds) {
+    const { width, height } = editor.canvasSize;
+    const scale = Math.min(
+        (width - 2 * FIT_MARGIN) / (max.x - min.x),
+        (height - 2 * FIT_MARGIN) / (max.y - min.y),
+    );
+    // The canvas can be smaller than the margins
+    const level = scale > 0 ? Math.log(scale) / Math.log(ZOOM_STEP) : MIN_ZOOM;
+    zoomTo(Math.min(level, MAX_FIT_ZOOM));
+
+    const center = midpoint(min, max);
+    const newScale = zoomScale(editor.zoomLevel);
+    editor.viewport.offset = {
+        x: width / 2 - (center.x + GRID_SIZE / 2) * newScale,
+        y: height / 2 - (center.y + GRID_SIZE / 2) * newScale,
+    };
 }

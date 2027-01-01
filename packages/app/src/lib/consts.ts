@@ -13,3 +13,7 @@ export const DRAG_THRESHOLD = 4;
 
 export const MIN_ZOOM = -5;
 export const MAX_ZOOM = 10;
+/** Zooming to fit stops here so that small circuits don't become huge. */
+export const MAX_FIT_ZOOM = 4;
+/** Space left around a circuit when zooming to fit in pixels. */
+export const FIT_MARGIN = 32;
