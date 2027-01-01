@@ -5,6 +5,8 @@
 //! - [`MiddleCircuit`]: A mutable view of one of the middle-end circuits.
 //! 
 
+use std::collections::HashSet;
+
 use slotmap::{SecondaryMap, SlotMap, new_key_type};
 use thiserror::Error;
 
@@ -134,6 +136,10 @@ pub enum ReprEditErr {
     /// Component is out of bounds (so it cannot be added).
     #[error("component is out of bounds")]
     ComponentOutOfBounds,
+
+    /// Component would have the same bounds as another component (so one would be hidden).
+    #[error("there is already a component here")]
+    ComponentOverlaps,
     
     /// Component being specified doesn't exist (so it cannot be edited or removed).
     #[error("component does not exist")]
@@ -325,6 +331,27 @@ impl MiddleCircuit<'_> {
         };
         Ok(props)
     }
+    /// Checks that none of the new components would have the same bounds as an existing one.
+    ///
+    /// Updated components need their keys. This ignores any which don't change bounds, and components
+    /// can overlap others in the same batch, so that circuits which already have overlaps can still be used.
+    fn check_overlaps<'a>(
+        &self,
+        new_components: impl IntoIterator<Item = (Option<ComponentKey>, &'a ComponentProps)>,
+    ) -> Result<(), ReprEditErr> {
+        let components = &circ!(self.physical).components;
+        let (keys, new_bounds): (HashSet<_>, HashSet<_>) = new_components.into_iter()
+            .filter(|&(key, props)| key.is_none_or(|k| components[k].bounds != props.bounds))
+            .map(|(key, props)| (key, props.bounds))
+            .unzip();
+
+        let overlaps = components.iter()
+            .any(|(k, props)| new_bounds.contains(&props.bounds) && !keys.contains(&Some(k)));
+        match overlaps {
+            true  => Err(ReprEditErr::ComponentOverlaps),
+            false => Ok(()),
+        }
+    }
     fn add_component_ports(&mut self, key: ComponentKey) {
         let CircuitArea { name: _, components, wires, tunnel_interner } = &mut circ!(self.physical);
 
@@ -459,6 +486,7 @@ impl MiddleCircuit<'_> {
         let components = components.into_iter()
             .map(|args| self.construct_component(args))
             .collect::<Result<Vec<_>, _>>()?;
+        self.check_overlaps(components.iter().map(|props| (None, props)))?;
 
         for w in wires {
             self.add_wire(w);
@@ -542,6 +570,7 @@ impl MiddleCircuit<'_> {
             })
             .collect::<Result<Vec<_>, ReprEditErr>>()?;
 
+        self.check_overlaps(new_components.iter().map(|(k, props)| (Some(*k), props)))?;
         self.batch_overwrite(new_components, batch_wires);
         Ok(())
     }
@@ -580,6 +609,7 @@ impl MiddleCircuit<'_> {
             })
             .collect::<Result<Vec<_>, ReprEditErr>>()?;
 
+        self.check_overlaps(new_components.iter().map(|(k, props)| (Some(*k), props)))?;
         self.batch_overwrite(new_components, new_wires);
         Ok(())
     }
@@ -985,5 +1015,36 @@ mod tests {
         circuit.batch_remove(&[kept], &[wire]).unwrap();
         assert_eq!(circuit.get_components().count(), 0);
         assert!(circuit.get_wire_set().find_key(q).is_none());
+    }
+
+    #[test]
+    fn middle_repr_batch_edits_prevent_overlaps() {
+        let mut repr = MiddleRepr::new();
+        let circuit_key = repr.add_circuit("Debug");
+        let mut circuit = repr.circuit(circuit_key);
+
+        let constant = |value, x| AddComponentArgs::unlabeled(Constant::new(value, Orientation::East), (x, 10));
+        let [a, b] = circuit.batch_add([constant(bitarr![0], 10), constant(bitarr![0], 20)], []).unwrap()[..]
+            else { panic!("expected 2 components") };
+
+        assert!(matches!(circuit.batch_add([constant(bitarr![1], 10)], []), Err(ReprEditErr::ComponentOverlaps)));
+        assert!(matches!(circuit.batch_move(&[a], &[], (10, 0)), Err(ReprEditErr::ComponentOverlaps)));
+        assert!(matches!(
+            circuit.batch_construct_and_overwrite([(a, constant(bitarr![0], 20))], []),
+            Err(ReprEditErr::ComponentOverlaps)
+        ));
+        assert_eq!(circuit.get_components().count(), 2);
+        assert_eq!(circuit.get_component(a).unwrap().origin, (10, 10));
+
+        // Partial overlaps are fine, and components can take the place of ones moving with them:
+        circuit.batch_add([constant(bitarr![0; 4], 10), constant(bitarr![0], 11)], []).unwrap();
+        circuit.batch_move(&[a, b], &[], (10, 0)).unwrap();
+
+        // Circuits which already have overlaps can still be edited:
+        let args = constant(bitarr![0], 40);
+        let keys = circuit.batch_add([args, args], []).unwrap();
+        circuit.batch_construct_and_overwrite([(keys[0], constant(bitarr![1], 40))], []).unwrap();
+        circuit.batch_move(&keys, &[], (5, 0)).unwrap();
+        circuit.batch_move(&keys[..1], &[], (5, 0)).unwrap();
     }
 }
