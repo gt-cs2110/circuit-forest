@@ -22,6 +22,7 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     // The predefined items only affect text, so the frontend handles these.
     let delete = item("delete", "Delete", None)?;
     let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
+    let search = item("search", "Search Components", Some("CmdOrCtrl+F"))?;
 
     let new_circuit = item("new-circuit", "New Circuit", Some("CmdOrCtrl+T"))?;
     let duplicate_circuit = item("duplicate-circuit", "Duplicate Circuit", None)?;
@@ -63,6 +64,8 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &duplicate,
             &delete,
             &select_all,
+            &separator,
+            &search,
         ],
     )?;
     let circuit = Submenu::with_items(

@@ -7,6 +7,7 @@ export type MenuAction =
     | "duplicate"
     | "delete"
     | "select-all"
+    | "search"
     | "new-circuit"
     | "duplicate-circuit"
     | "delete-circuit"
