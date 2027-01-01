@@ -260,7 +260,7 @@ pub trait ValueFinalizer {
     /// Joins the objects linked to the specified keys into the [`into`] key.
     fn join(&mut self, into: ValueKey, keys: &[ValueKey]);
     /// Connects the specified ports into the value key.
-    fn connect(&mut self, key: ValueKey, ports: &[MeshKey]);
+    fn connect(&mut self, key: ValueKey, ports: impl IntoIterator<Item = MeshKey>);
 }
 impl<F: ValueFinalizer> ValueFinalizer for &mut F {
     fn gen_key(&mut self) -> ValueKey {
@@ -275,7 +275,7 @@ impl<F: ValueFinalizer> ValueFinalizer for &mut F {
     fn join(&mut self, into: ValueKey, keys: &[ValueKey]) {
         (**self).join(into, keys);
     }
-    fn connect(&mut self, key: ValueKey, ports: &[MeshKey]) {
+    fn connect(&mut self, key: ValueKey, ports: impl IntoIterator<Item = MeshKey>) {
         (**self).connect(key, ports);
     }
 }
@@ -298,7 +298,7 @@ impl<F: ValueFinalizer> AggHandle for VFAggHandler<F> {
         split_off: impl IntoIterator<Item = Self::Node>,
     ) -> (Self::Agg, Self::Agg) {
         let b = self.0.gen_key();
-        self.0.connect(b, &split_off.into_iter().collect::<Vec<_>>());
+        self.0.connect(b, split_off);
         (a, b)
     }
 
@@ -392,7 +392,7 @@ impl WireSet {
             // If point is in middle of wire, split it
             self.split_all_at(c, vf);
             assert!(self.graph.add_edge(c.into(), port, vf));
-            vf.connect(self.find_key(c).unwrap(), &[port]);
+            vf.connect(self.find_key(c).unwrap(), [port]);
         }
         succ
     }
@@ -571,7 +571,7 @@ mod tests {
             }
         }
 
-        fn connect(&mut self, _: ValueKey, _: &[MeshKey]) {}
+        fn connect(&mut self, _: ValueKey, _: impl IntoIterator<Item = MeshKey>) {}
     }
 
     /// Asserts nodes of the graph are exactly the specified node list.

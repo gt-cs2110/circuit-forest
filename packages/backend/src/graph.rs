@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::fmt::Debug;
 use std::hash::Hash;
 
 use rand::rngs::SmallRng;
@@ -566,7 +565,6 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     /// Inserts an edge (p, q), returning an [`InsertErr`] on failure.
     pub fn insert_edge<H>(&mut self, p: N, q: N, mut handle: H) -> Result<(), InsertErr>
     where
-        N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
         if p == q {
@@ -609,7 +607,6 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
     /// the behavior on removal.
     pub fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> Option<RemoveHandle<'_, N, A, H>>
     where
-        N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
         if p == q {
@@ -628,19 +625,15 @@ impl<N: Hash + Eq + Copy, A> EulerTourTree<N, A> {
         self.treap.rotate_first(e0);
         let popped = self.treap.shift(e0);
         debug_assert_eq!(
-            popped,
-            e0,
-            "Treap node associated with {:?} should have been removed",
-            (p, q)
+            popped, e0,
+            "Treap node associated with forwards edge should have been removed",
         );
 
         let (_, r1) = self.treap.split_on(e1);
         let popped = self.treap.shift(r1);
         debug_assert_eq!(
-            popped,
-            e1,
-            "Treap node associated with {:?} should have been removed",
-            (q, p)
+            popped, e1,
+            "Treap node associated with backwards edge should have been removed",
         );
 
         Some(RemoveHandle {
@@ -715,7 +708,7 @@ enum InsertErr {
 /// If this handle is not interacted with, then the component will be split on drop.
 struct RemoveHandle<'h, N, A, Handle>
 where
-    N: Hash + Eq + Copy + Debug,
+    N: Hash + Eq + Copy,
     Handle: AggHandle<Node = N, Agg = A>,
 {
     ett: &'h mut EulerTourTree<N, A>,
@@ -725,7 +718,7 @@ where
 }
 impl<'h, N, A, Handle> RemoveHandle<'h, N, A, Handle>
 where
-    N: Hash + Eq + Copy + Debug,
+    N: Hash + Eq + Copy,
     Handle: AggHandle<Node = N, Agg = A>,
 {
     /// Checks whether this handle can be used any longer.
@@ -819,7 +812,7 @@ where
 }
 impl<'h, N, A, Handle> Drop for RemoveHandle<'h, N, A, Handle>
 where
-    N: Hash + Eq + Copy + Debug,
+    N: Hash + Eq + Copy,
     Handle: AggHandle<Node = N, Agg = A>,
 {
     fn drop(&mut self) {
@@ -891,7 +884,6 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
     /// Inserts edge (p, q), returning whether the insertion succeeded.
     pub fn insert_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
-        N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
         match self.inner.insert_edge(p, q, (DGAggHandle::new(), handle)) {
@@ -911,7 +903,6 @@ impl<N: Hash + Eq + Ord + Copy, A> DynGraph<N, A> {
     /// Removes edge (p, q), returning whether the removal succeeded.
     pub fn remove_edge<H>(&mut self, p: N, q: N, handle: H) -> bool
     where
-        N: Debug,
         H: AggHandle<Node = N, Agg = A>,
     {
         // Remove non-tree edges
