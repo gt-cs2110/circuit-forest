@@ -17,6 +17,7 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let new_window = item("new-window", "New Window", Some("CmdOrCtrl+N"))?;
     let open = item("open", "Open...", Some("CmdOrCtrl+O"))?;
     let save = item("save", "Save", Some("CmdOrCtrl+S"))?;
+    let save_as = item("save-as", "Save As...", Some("CmdOrCtrl+Shift+S"))?;
 
     let duplicate = item("duplicate", "Duplicate", Some("CmdOrCtrl+D"))?;
     // The predefined items only affect text, so the frontend handles these.
@@ -40,8 +41,15 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let zoom_out = item("zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?;
 
     let create_file = |last: &dyn IsMenuItem<Wry>| {
-        let items: [&dyn IsMenuItem<Wry>; 6] =
-            [&new_window, &separator, &open, &save, &separator, last];
+        let items: [&dyn IsMenuItem<Wry>; 7] = [
+            &new_window,
+            &separator,
+            &open,
+            &save,
+            &save_as,
+            &separator,
+            last,
+        ];
         Submenu::with_items(app, "&File", true, &items)
     };
     let create_view = |fullscreen: &dyn IsMenuItem<Wry>| {

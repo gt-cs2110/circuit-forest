@@ -11,12 +11,17 @@
     import { onMenu } from "./lib/menu";
     import { flyAndScale } from "./lib/transitions";
 
-    function runFileAction(action: "open" | "save") {
+    function runFileAction(action: () => void) {
         commitFocused();
-        if (action === "open") editor.open();
-        else editor.save();
+        action();
     }
-    onMount(() => onMenu({ open: () => runFileAction("open"), save: () => runFileAction("save") }));
+    onMount(() =>
+        onMenu({
+            open: () => runFileAction(() => editor.open()),
+            save: () => runFileAction(() => editor.save()),
+            "save-as": () => runFileAction(() => editor.save(true)),
+        }),
+    );
 </script>
 
 <svelte:window

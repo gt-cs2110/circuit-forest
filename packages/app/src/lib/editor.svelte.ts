@@ -391,9 +391,10 @@ class Editor {
             this.showError(e);
         }
     }
-    async save() {
+    /** Saves to the current file, or to one the user selects if there isn't one or `choosePath` is set. */
+    async save(choosePath = false) {
         try {
-            const path = await saveFile(this.#project.toSim(), this.#path);
+            const path = await saveFile(this.#project.toSim(), this.#path, choosePath);
             if (path === null) return;
             this.#path = path;
             this.dirty = false;
