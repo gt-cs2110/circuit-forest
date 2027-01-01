@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::engine::ValueKey;
 use crate::graph::{AggHandle, DynGraph, InertHandle};
@@ -78,7 +78,9 @@ type ConnMap = HashMap<ConnKey, Vec<MeshKey>>;
 struct WireGraph {
     ranges: WSRangeMap,
     conns: ConnMap,
-    components: DynGraph<MeshKey, ValueKey>
+    components: DynGraph<MeshKey, ValueKey>,
+    /// Wires which were either added or removed since the changes were last taken.
+    changes: BTreeSet<Wire>
 }
 fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> WSNeighbors<'a> {
     fn get_iter<T>(t: Option<&Vec<T>>) -> std::slice::Iter<'_, T> {
@@ -90,6 +92,19 @@ fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> W
     }
 }
 impl WireGraph {
+    /// Record an added/removed wire.
+    fn track_wire(&mut self, w: Wire) {
+        if !self.changes.remove(&w) {
+            self.changes.insert(w);
+        }
+    }
+    fn track_split(&mut self, w: Wire, c: Coord) {
+        let [p, q] = w.endpoints();
+        self.track_wire(w);
+        self.track_wire(Wire::from_endpoints(p, c).expect("wire should exist"));
+        self.track_wire(Wire::from_endpoints(c, q).expect("wire should exist"));
+    }
+
     fn find_key(&self, k: MeshKey) -> Option<ValueKey> {
         self.components.get_agg(k).copied()
     }
@@ -127,7 +142,10 @@ impl WireGraph {
                 true
             },
             (MeshKey::Joint(p), MeshKey::Joint(q)) => {
-                Wire::from_endpoints(p, q).is_some_and(|w| self.ranges.add_wire(w))
+                Wire::from_endpoints(p, q).is_some_and(|w| self.ranges.add_wire(w) && {
+                    self.track_wire(w);
+                    true
+                })
             },
             (MeshKey::Conn(c), MeshKey::Joint(p)) | (MeshKey::Joint(p), MeshKey::Conn(c)) => {
                 self.ranges.get_data_mut(p).is_none_or(|m| !m.contains(&c)) && {
@@ -151,6 +169,7 @@ impl WireGraph {
                 (MeshKey::Joint(p), MeshKey::Joint(q)) => {
                     let w = Wire::from_endpoints(p, q).expect("wire should exist");
                     assert!(self.ranges.remove_wire(w), "wire should exist");
+                    self.track_wire(w);
                 },
                 (MeshKey::Joint(p), MeshKey::Conn(c)) | (MeshKey::Conn(c), MeshKey::Joint(p)) => {
                     self.ranges.update_node_data(p, |n| vecset_remove(n, &c))
@@ -179,6 +198,7 @@ impl WireGraph {
     fn split_at(&mut self, horizontal: bool, c: Coord, vf: &mut impl ValueFinalizer) {
         if let Some(w) = self.ranges.split_wire(horizontal, c) {
             let [p, q] = w.endpoints();
+            self.track_split(w, c);
 
             // Note: A split may result in a merge in the case where `c` already exists as a node.
             // This can be triggered if a port is added to two crossed, but disconnected wires.
@@ -193,6 +213,7 @@ impl WireGraph {
     fn join_at(&mut self, c: Coord) {
         if let Some(w) = self.ranges.join_wire(c) {
             let [p, q] = w.endpoints();
+            self.track_split(w, c);
 
             assert!(self.components.insert_edge(p.into(), q.into(), InertHandle::new()));
             assert!(self.components.remove_edge(p.into(), c.into(), InertHandle::new()));
@@ -468,6 +489,20 @@ impl WireSet {
     /// is in the middle of.
     pub fn wires_at_coord(&self, c: Coord) -> impl Iterator<Item = Wire> {
         self.graph.ranges.wires_at_coord(c)
+    }
+
+    /// Checks whether this graph has this exact wire.
+    pub(crate) fn has_wire(&self, w: Wire) -> bool {
+        let [p, q] = w.endpoints();
+        self.graph.contains_edge(p.into(), q.into())
+    }
+    /// Gets the wires which were either added or removed since the changes were last taken.
+    pub(crate) fn changes(&self) -> &BTreeSet<Wire> {
+        &self.graph.changes
+    }
+    /// Takes the wires which were either added or removed since this was last called.
+    pub(crate) fn take_changes(&mut self) -> BTreeSet<Wire> {
+        std::mem::take(&mut self.graph.changes)
     }
 
     /// Gets all of the wires defined in the set.
