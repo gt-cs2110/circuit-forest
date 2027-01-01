@@ -93,6 +93,8 @@ fn ws_neighbors<'a>(ranges: &'a WSRangeMap, conns: &'a ConnMap, k: MeshKey) -> W
 }
 impl WireGraph {
     /// Record an added/removed wire.
+    ///
+    /// This toggles the wire in `changes`. Tracking an addition and removal would cancel out.
     fn track_wire(&mut self, w: Wire) {
         if !self.changes.remove(&w) {
             self.changes.insert(w);
