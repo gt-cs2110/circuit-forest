@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { getCurrentWindow } from "@tauri-apps/api/window";
     import { onMount } from "svelte";
     import Canvas from "./components/canvas/Canvas.svelte";
     import Sidebar from "./components/layout/Sidebar.svelte";
@@ -22,6 +23,13 @@
             "save-as": () => runFileAction(() => editor.save(true)),
         }),
     );
+    onMount(() => {
+        const unlisten = getCurrentWindow().onCloseRequested(async (e) => {
+            commitFocused();
+            if (!(await editor.confirmLeave())) e.preventDefault();
+        });
+        return () => void unlisten.then((f) => f());
+    });
 </script>
 
 <svelte:window

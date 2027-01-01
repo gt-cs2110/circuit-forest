@@ -113,6 +113,14 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             menu.insert(&submenu, position)?;
         }
         menu.insert(&circuit, 3)?;
+
+        // The predefined item quits immediately, without asking to save changes.
+        let items = menu.items()?;
+        if let Some(app_menu) = items.first().and_then(|m| m.as_submenu()) {
+            let name = format!("Quit {}", app.package_info().name);
+            app_menu.remove_at(app_menu.items()?.len() - 1)?;
+            app_menu.append(&item("exit", &name, Some("Cmd+Q"))?)?;
+        }
         Ok(menu)
     }
     // The predefined items for windows don't work on Linux, so those are handled below instead.
@@ -150,6 +158,15 @@ fn open_window(app: &AppHandle) {
     });
 }
 
+/// Quits by closing every window, so that each one can ask to save changes.
+fn close_windows(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if let Err(e) = window.close() {
+            eprintln!("failed to close {label}: {e}");
+        }
+    }
+}
+
 /// Handles menu items which apply to a single window.
 fn handle_window_event(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
     match id {
@@ -169,7 +186,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .menu(create_menu)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "exit" => app.exit(0),
+            "exit" => close_windows(app),
             "new-window" => open_window(app),
             id => {
                 let windows = app.webview_windows();

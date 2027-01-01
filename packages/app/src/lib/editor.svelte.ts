@@ -18,7 +18,7 @@ import {
     type Point,
     type Segment,
 } from "circuitsim-wasm";
-import { confirm } from "@tauri-apps/plugin-dialog";
+import { confirm, message } from "@tauri-apps/plugin-dialog";
 import { SvelteSet } from "svelte/reactivity";
 import { probeBounds, toggleableBits, type Signal } from "./display";
 import { openFile, saveFile } from "./files";
@@ -63,6 +63,7 @@ class Editor {
     #project: Project;
     #viewports = new Map<CircuitId, Viewport>();
     #path: string | null = null;
+    #leaving = false;
     #errorTimeout: ReturnType<typeof setTimeout> | undefined;
 
     circuits = $state.raw<CircuitInfo[]>([]);
@@ -371,9 +372,33 @@ class Editor {
 
     // FILES
 
+    /** Offers to save any changes before they're lost. Returns whether it's fine to continue. */
+    async confirmLeave() {
+        if (!this.dirty) return true;
+        // Closing again shouldn't open another dialog
+        if (this.#leaving) return false;
+        this.#leaving = true;
+        try {
+            const buttons = { yes: "Save", no: "Don't Save", cancel: "Cancel" };
+            const choice = await message("Save changes to this project?", {
+                kind: "warning",
+                buttons,
+            });
+            if (choice === buttons.no) return true;
+            if (choice !== buttons.yes) return false;
+            await this.save();
+            // Saving can also be cancelled or fail
+            return !this.dirty;
+        } catch (e) {
+            this.showError(e);
+            return false;
+        } finally {
+            this.#leaving = false;
+        }
+    }
     async open() {
         try {
-            if (this.dirty && !(await confirm("Discard unsaved changes?"))) return;
+            if (!(await this.confirmLeave())) return;
             const file = await openFile();
             if (!file) return;
 
