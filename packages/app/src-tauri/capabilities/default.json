@@ -6,6 +6,7 @@
         "core:default",
         "core:webview:allow-set-webview-zoom",
         "core:window:allow-destroy",
+        "core:window:allow-set-title",
         "dialog:default",
         "fs:allow-read-text-file",
         "fs:allow-write-text-file"
