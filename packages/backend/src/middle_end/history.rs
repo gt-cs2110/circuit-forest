@@ -260,8 +260,14 @@ impl MiddleCircuit<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
+    use rand::rngs::SmallRng;
+    use rand::{RngExt, SeedableRng};
+
     use crate::middle_end::ReprEditErr;
-    use crate::middle_end::func::{Not, Pin, Subcircuit};
+    use crate::middle_end::func::{Constant, Gate, GateKind, Not, Pin, Probe, Subcircuit, Tunnel};
+    use crate::bitarr;
 
     use super::*;
 
@@ -486,5 +492,106 @@ mod tests {
         check(&repr.history.undo[0]);
         repr.undo();
         check(&repr.history.redo[0]);
+    }
+
+    /// The name, components, and nets (connected wires and ports) of every circuit, without keys.
+    ///
+    /// Values aren't included since they can depend on the order of edits if there are feedback loops.
+    type State = Vec<(String, Vec<String>, Vec<Vec<String>>)>;
+    fn state(repr: &mut MiddleRepr) -> State {
+        let circuits: Vec<_> = repr.circuits().map(|(k, name)| (k, name.to_string())).collect();
+        circuits.into_iter()
+            .map(|(key, name)| {
+                let circuit = repr.circuit(key);
+                let set = circuit.get_wire_set();
+
+                let mut components = vec![];
+                let mut nets: HashMap<_, Vec<_>> = HashMap::new();
+                for (w, k) in set.wire_values_iter() {
+                    nets.entry(k).or_default().push(format!("{w:?}"));
+                }
+                for (ck, c) in circuit.get_components() {
+                    let args = format!("{:?}", c.as_args());
+                    for index in 0..c.ports.len() {
+                        let k = set.find_key((ck, index));
+                        if let Some(gate) = c.gate {
+                            let graph = circuit.repr.engine.graph(key);
+                            assert_eq!(graph.functions[gate].links[index], k, "engine should match wires");
+                        }
+                        if let Some(k) = k {
+                            nets.entry(k).or_default().push(format!("{index} of {args}"));
+                        }
+                    }
+                    components.push(args);
+                }
+                assert_eq!(circuit.repr.engine.graph(key).values.len(), nets.len(), "engine should only have used values");
+
+                let mut nets: Vec<_> = nets.into_values().collect();
+                nets.iter_mut().for_each(|net| net.sort());
+                nets.sort();
+                components.sort();
+                (name, components, nets)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn restores_random_edits() {
+        for seed in 0..50 {
+            let mut rng = SmallRng::seed_from_u64(seed);
+            let mut repr = MiddleRepr::new();
+            let ck = repr.add_circuit("A");
+            repr.clear_history();
+            let mut states = vec![state(&mut repr)];
+
+            for _ in 0..40 {
+                // Everything is in a small area so that it overlaps often.
+                let origin = (rng.random_range(4..14), rng.random_range(4..14));
+                let orientation = Orientation::try_from(rng.random_range(0..4u8)).unwrap();
+                let inner: PhysicalComponentEnum = match rng.random_range(0..5) {
+                    0 => Constant::new(bitarr![1], orientation).into(),
+                    1 => Constant::new(bitarr![0], orientation).into(),
+                    2 => Gate::new(GateKind::And, 1, 2, orientation).into(),
+                    3 => Probe::new(orientation).into(),
+                    _ => Tunnel::new(orientation).into(),
+                };
+                let args = AddComponentArgs { inner, label: ["", "x", "y"][rng.random_range(0..3)], label_location: orientation, origin };
+                let end = match rng.random() {
+                    true => (origin.0 + rng.random_range(1..9), origin.1),
+                    false => (origin.0, origin.1 + rng.random_range(1..9)),
+                };
+                let action = rng.random_range(0..10);
+                let delta = (rng.random_range(-2..=2), rng.random_range(-2..=2));
+
+                let circuit = repr.circuit(ck);
+                let keys: Vec<_> = circuit.get_components().map(|(k, _)| k).filter(|_| rng.random_ratio(1, 3)).collect();
+                let wires: Vec<_> = circuit.get_wire_set().wires().filter(|_| rng.random_ratio(1, 3)).collect();
+                let mut circuit = repr.circuit(ck);
+                // These can fail, which shouldn't change anything.
+                match action {
+                    0..=2 => drop(circuit.batch_add([args], [])),
+                    3..=6 => drop(circuit.add_wire(wire(origin, end))),
+                    7 => drop(circuit.batch_move(&keys, &wires, delta)),
+                    8 => drop(circuit.batch_remove(&keys, &wires)),
+                    _ => drop(circuit.batch_construct_and_overwrite(keys.iter().take(1).map(|&k| (k, args)), [])),
+                }
+                if repr.commit() {
+                    states.push(state(&mut repr));
+                }
+            }
+
+            for _ in 0..2 {
+                for expected in states.iter().rev().skip(1) {
+                    repr.undo();
+                    assert_eq!(&state(&mut repr), expected, "undo with seed {seed}");
+                }
+                assert!(!repr.can_undo());
+                for expected in &states[1..] {
+                    repr.redo();
+                    assert_eq!(&state(&mut repr), expected, "redo with seed {seed}");
+                }
+                assert!(!repr.can_redo());
+            }
+        }
     }
 }
