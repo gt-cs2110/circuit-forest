@@ -12,7 +12,8 @@ use thiserror::Error;
 
 use crate::bitarray::{BitArray, BitState};
 use crate::engine::debug::DebugMap;
-use crate::engine::{Circuit, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
+use crate::engine::graph::check_subcircuit_loop;
+use crate::engine::{Circuit, CircuitEditErr, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
 use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, RelativeComponentBounds, coord_add};
 use crate::middle_end::string_interner::StringInterner;
 use crate::middle_end::wire::{ValueFinalizer, Wire, WireSet};
@@ -164,6 +165,10 @@ pub enum ReprEditErr {
     /// Circuits are referred to by name when saved, so names have to be unique.
     #[error("a circuit named \"{0}\" already exists")]
     CircuitNameTaken(String),
+
+    /// An error occurred in editing the engine circuit.
+    #[error(transparent)]
+    CircuitEditErr(#[from] CircuitEditErr),
 }
 
 /// A mutable view of a middle-end circuit,
@@ -316,6 +321,10 @@ impl MiddleCircuit<'_> {
 
     fn construct_component(&self, args: AddComponentArgs<'_>) -> Result<ComponentProps, ReprEditErr> {
         let AddComponentArgs { inner, label, label_location, origin } = args;
+        if let PhysicalComponentEnum::Subcircuit(sub) = inner {
+            check_subcircuit_loop(&self.repr.engine.graphs, self.key, sub.key())?;
+        }
+
         let ComponentBounds { bounds, ports } = self.component_bounds(inner, label)
             .into_absolute(origin)
             .ok_or(ReprEditErr::ComponentOutOfBounds)?;
@@ -357,7 +366,10 @@ impl MiddleCircuit<'_> {
 
         // Update engine:
         components[key].gate = components[key].inner.init_engine()
-            .map(|func| circ!(self.engine).add_function_node(func));
+            .map(|func| {
+                circ!(self.engine).add_function_node(func)
+                    .expect("subcircuit loops should be checked when constructing the component")
+            });
 
         // Update the wire set to include all the component's ports.
         //    For tunnels, the port is also linked to its label.

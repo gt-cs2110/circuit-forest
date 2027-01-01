@@ -9,9 +9,10 @@ use std::collections::{HashSet, VecDeque};
 use std::num::NonZero;
 use std::ops::{Index, IndexMut, Range};
 
+use pathfinding::directed::bfs::bfs_reach;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 
-use crate::engine::{CircuitGraphMap, CircuitKey};
+use crate::engine::{CircuitEditErr, CircuitGraphMap, CircuitKey};
 use crate::engine::func::{Component, ComponentFn, PortBit, PortProperties, PortType};
 
 new_key_type! {
@@ -74,7 +75,7 @@ pub struct FunctionNode {
 }
 impl FunctionNode {
     /// Creates a new function node with the specified component function type.
-    pub fn new(func: ComponentFn, graphs: &CircuitGraphMap) -> Self {
+    pub(crate) fn new(func: ComponentFn, graphs: &CircuitGraphMap) -> Self {
         let port_props = func.ports(graphs);
         let links = vec![None; port_props.len()];
         
@@ -100,22 +101,46 @@ pub struct CircuitGraph {
     /// Note that a circuit should not be deleted unless they have no references.
     subcircuit_refs: SparseSecondaryMap<CircuitKey, usize>
 }
+
+/// Checks that adding circuit `sub` to circuit `key` wouldn't result in a reference loop.
+pub(crate) fn check_subcircuit_loop(gmap: &CircuitGraphMap, key: CircuitKey, sub: CircuitKey) -> Result<(), CircuitEditErr> {
+    // To allow circuit A to ref circuit B, B mustn't ref A.
+    let sub_refs_super = bfs_reach(sub, |&n| {
+        gmap[n].subcircuit_refs.iter()
+            .filter(|&(_, &n)| n > 0)
+            .map(|(k, _)| k)
+    })
+    .any(|n| n == key);
+
+    match sub_refs_super {
+        true => Err(CircuitEditErr::SubcircuitLoop),
+        false => Ok(()),
+    }
+}
+
+/// Adds a new function node to the graph (using the provided component function)
+/// and returns its index.
+/// 
+/// For public facing applications, use [`crate::engine::Circuit::add_function_node`].
+pub(crate) fn add_function(gmap: &mut CircuitGraphMap, key: CircuitKey, c: ComponentFn) -> Result<FunctionKey, CircuitEditErr> {
+    let mut node = FunctionNode::new(c, gmap);
+    node.order.replace(gmap[key].order_index);
+    gmap[key].order_index = gmap[key].order_index.checked_add(1).unwrap();
+
+    // Subcircuit special logic.
+    if let ComponentFn::Subcircuit(sub) = node.func {
+        check_subcircuit_loop(gmap, key, sub.key())?;
+
+        // Keep track of new subcircuit reference.
+        *gmap[key].subcircuit_ref_count(sub.key()) += 1;
+    }
+    Ok(gmap[key].functions.insert(node))
+}
+
 impl CircuitGraph {
     /// Adds a new value node to the graph and returns its index.
     pub fn add_value(&mut self) -> ValueKey {
         self.values.insert(ValueNode::new())
-    }
-
-    /// Adds a new function node to the graph (using the provided component function)
-    /// and returns its index.
-    pub fn add_function(&mut self, mut node: FunctionNode) -> FunctionKey {
-        node.order.replace(self.order_index);
-        self.order_index = self.order_index.checked_add(1).unwrap();
-
-        if let ComponentFn::Subcircuit(c) = node.func {
-            *self.subcircuit_ref_count(c.key()) += 1;
-        }
-        self.functions.insert(node)
     }
 
     /// Removes a value node.
@@ -404,20 +429,21 @@ mod tests {
 
     #[test]
     fn test_join() {
-        let mut graph = CircuitGraph::default();
-        let graphs = CircuitGraphMap::default();
+        let mut graphs = CircuitGraphMap::default();
+        let k = graphs.insert(CircuitGraph::default());
 
         // Create value nodes
-        let value1 = graph.add_value();
-        let value2 = graph.add_value();
+        let value1 = graphs[k].add_value();
+        let value2 = graphs[k].add_value();
 
         // Create function nodes (and gate, not gate)
         let and = ComponentFn::Gate(Gate::new(GateKind::And, 8, 2));
         let not = ComponentFn::Not(Not::new(8));
 
-        let func1 = graph.add_function(FunctionNode::new(and, &graphs));
-        let func2 = graph.add_function(FunctionNode::new(not, &graphs));
+        let func1 = add_function(&mut graphs, k, and).unwrap();
+        let func2 = add_function(&mut graphs, k, not).unwrap();
 
+        let graph = &mut graphs[k];
         // Connect value1 to func1 and value2 to func2
         graph.connect(value1, FunctionPort { gate: func1, index: 0 });
         graph.connect(value2, FunctionPort { gate: func2, index: 0 });
@@ -440,11 +466,14 @@ mod tests {
 
     #[test]
     fn test_disconnect() {
-        let mut graph = CircuitGraph::default();
-        let value = graph.add_value();
-        let gate = graph.add_function(FunctionNode::new(ComponentFn::Not(Not::new(8)), &Default::default()));
+        let mut graphs = CircuitGraphMap::default();
+        let k = graphs.insert(CircuitGraph::default());
+
+        let value = graphs[k].add_value();
+        let gate = add_function(&mut graphs, k, ComponentFn::Not(Not::new(8))).unwrap();
         let port = FunctionPort { gate, index: 0 };
 
+        let graph = &mut graphs[k];
         graph.connect(value, port);
         graph.disconnect(port);
 
@@ -455,19 +484,20 @@ mod tests {
 
     #[test]
     fn test_split_off() {
-        let mut graph = CircuitGraph::default();
-        let graphs = CircuitGraphMap::default();
+        let mut graphs = CircuitGraphMap::default();
+        let k = graphs.insert(CircuitGraph::default());
 
         // Create value node
-        let value1 = graph.add_value();
+        let value1 = graphs[k].add_value();
 
         // Create function nodes (and gate, not gate)
         let and = ComponentFn::Gate(Gate::new(GateKind::And, 8, 2));
         let not = ComponentFn::Not(Not::new(8));
 
-        let func1 = graph.add_function(FunctionNode::new(and, &graphs));
-        let func2 = graph.add_function(FunctionNode::new(not, &graphs));
+        let func1 = add_function(&mut graphs, k, and).unwrap();
+        let func2 = add_function(&mut graphs, k, not).unwrap();
 
+        let graph = &mut graphs[k];
         // Connect value1 to both functions
         graph.connect(value1, FunctionPort { gate: func1, index: 0 });
         graph.connect(value1, FunctionPort { gate: func2, index: 0 });
@@ -498,21 +528,35 @@ mod tests {
 
         let sc = ComponentFn::Subcircuit(Subcircuit::new(g0));
 
-        let f0 = {
-            let node = FunctionNode::new(sc, &graphs);
-            graphs[g1].add_function(node)
-        };
+        let f0 = add_function(&mut graphs, g1, sc).unwrap();
         assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
         
-        let f1 = {
-            let node = FunctionNode::new(sc, &graphs);
-            graphs[g1].add_function(node)
-        };
+        let f1 = add_function(&mut graphs, g1, sc).unwrap();
         assert_eq!(graphs[g1].subcircuit_refs[g0], 2);
         
         graphs[g1].remove_function(f0);
         assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
         graphs[g1].remove_function(f1);
         assert!(graphs[g1].subcircuit_refs.get(g0).is_none_or(|&n| n == 0));
+    }
+
+    #[test]
+    fn test_subcircuit_ref_loop() {
+        let mut graphs = CircuitGraphMap::default();
+
+        let g0 = graphs.insert(Default::default());
+        let g1 = graphs.insert(Default::default());
+
+        let sc0 = ComponentFn::Subcircuit(Subcircuit::new(g0));
+        let sc1 = ComponentFn::Subcircuit(Subcircuit::new(g1));
+
+        // Add subcircuit g0 to g0, reject:
+        assert_eq!(add_function(&mut graphs, g0, sc0), Err(CircuitEditErr::SubcircuitLoop));
+        
+        add_function(&mut graphs, g1, sc0).unwrap();
+        assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
+        
+        // Add subcircuit g1 in g0, when g0 in g1 already exists, reject:
+        assert_eq!(add_function(&mut graphs, g0, sc1), Err(CircuitEditErr::SubcircuitLoop));
     }
 }
