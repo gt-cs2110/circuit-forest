@@ -38,7 +38,7 @@
     function handleKeyDown(e: KeyboardEvent) {
         if (e.isComposing) return;
         if (e.key === "Enter") {
-            finish(visible && active >= 0 ? matches[active] : input.value);
+            if (!e.repeat) finish(visible && active >= 0 ? matches[active] : input.value);
         } else if (e.key === "Escape") {
             finish(value);
         } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {

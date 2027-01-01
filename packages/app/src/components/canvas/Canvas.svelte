@@ -73,7 +73,7 @@
     let inspected = $state.raw<{ target: Target; position: Point } | null>(null);
 
     let editingId = $state.raw<ComponentId | null>(null);
-    /** The text component or tunnel being edited on the canvas. */
+    /** The component whose label is being edited on the canvas. */
     const editing = $derived(editor.view.components.find((c) => c.id === editingId));
 
     const scale = $derived(zoomScale(editor.zoomLevel));
@@ -248,6 +248,20 @@
         else startMove(e);
     }
 
+    /** Where a label outside of its component is attached in pixels at 100% zoom. */
+    function labelAnchor(location: Orientation, { min, max }: Bounds): Point {
+        const { x, y } = directions[location];
+        return {
+            x: ((min.x + max.x + x * (max.x - min.x)) / 2) * GRID_SIZE + x * LABEL_GAP,
+            y: ((min.y + max.y + y * (max.y - min.y)) / 2) * GRID_SIZE + y * LABEL_GAP,
+        };
+    }
+    /** The component whose label can be edited, which has to be the only thing selected. */
+    function findEditable() {
+        const { selectedComponents, selectedWires } = editor;
+        if (selectedComponents.length !== 1 || selectedWires.length > 0) return;
+        return selectedComponents[0];
+    }
     function setLabel(label: string) {
         editor.updateSelected((s) => ({ ...s, label }));
     }
@@ -290,12 +304,11 @@
             return;
         }
 
-        const [{ id, spec } = {}] = components;
-        const editable =
-            components.length === 1 && wires.length === 0 && spec && isLabelInside(spec.props);
+        const editable = findEditable();
+        const type = editable?.spec.props.type;
         const edit = {
-            text: spec?.props.type === "Tunnel" ? "Edit Name" : "Edit Text",
-            action: () => (editingId = id ?? null),
+            text: type === "Tunnel" ? "Edit Name" : type === "Text" ? "Edit Text" : "Edit Label",
+            action: () => (editingId = editable?.id ?? null),
         };
         showContextMenu([
             ...(editable ? [edit, { item: "Separator" } as const] : []),
@@ -496,6 +509,13 @@
             nudge(arrows[e.key]);
         } else if (gesture) {
             return;
+        } else if (e.key === "Enter") {
+            // Buttons are pressed with enter, and holding it would also affect the text
+            if (editor.placing || e.repeat || e.target instanceof HTMLButtonElement) return;
+            const editable = findEditable();
+            if (!editable) return;
+            e.preventDefault();
+            editingId = editable.id;
         } else if (e.key === "Backspace" || e.key === "Delete") {
             if (!editor.placing) editor.removeSelected();
         } else if (e.key in arrows) {
@@ -536,14 +556,14 @@
     />
 {/snippet}
 
-{#snippet label(content: string, location: Orientation, { min, max }: Bounds)}
-    {const { x, y } = $derived(directions[location])}
+{#snippet label(content: string, location: Orientation, bounds: Bounds)}
+    {const { x, y } = $derived(labelAnchor(location, bounds))}
     <text
-        x={((min.x + max.x + x * (max.x - min.x)) / 2) * GRID_SIZE + x * LABEL_GAP}
-        y={((min.y + max.y + y * (max.y - min.y)) / 2) * GRID_SIZE + y * LABEL_GAP}
+        {x}
+        {y}
         text-anchor={{ North: "middle", South: "middle", East: "start", West: "end" }[location]}
         class={[
-            "pointer-events-none fill-foreground font-mono text-xs select-none",
+            "pointer-events-none fill-foreground font-mono text-xs whitespace-pre select-none",
             {
                 North: "",
                 South: "translate-y-[1cap]",
@@ -582,7 +602,7 @@
     bind:clientHeight={editor.canvasSize.height}
     data-testid="canvas"
     class={[
-        "relative min-h-0 flex-1 touch-none overflow-hidden bg-canvas-background",
+        "relative min-h-0 flex-1 touch-none overflow-clip bg-canvas-background",
         gesture?.type === "pan" && "cursor-grabbing",
     ]}
     onpointerovercapture={() => (hovered = null)}
@@ -875,6 +895,8 @@
                 onpointerdown={(e) => e.stopPropagation()}
                 onkeydown={(e) => {
                     if (e.key === "Escape" && !e.isComposing) e.currentTarget.blur();
+                    // Holding the enter that started this would replace the text
+                    if (e.key === "Enter" && e.repeat) e.preventDefault();
                 }}
                 onblur={() => (editingId = null)}
                 {@attach (field) => {
@@ -895,6 +917,46 @@
                     oninput={(e) => setLabel(e.currentTarget.value)}
                     onblur={() => (editingId = null)}
                     {@attach (field) => field.focus()}
+                />
+            </div>
+        {:else}
+            {const { x, y } = $derived(
+                labelAnchor(spec.labelLocation, editor.displayBounds(editing)),
+            )}
+            <div
+                class={[
+                    "absolute font-mono",
+                    {
+                        North: "-translate-x-1/2 translate-y-[calc(-50%-0.5cap)] text-center",
+                        South: "-translate-x-1/2 translate-y-[calc(-50%+0.5cap)] text-center",
+                        East: "-translate-y-1/2 text-left",
+                        West: "-translate-x-full -translate-y-1/2 text-right",
+                    }[spec.labelLocation],
+                ]}
+                style:left="{offset.x + cell / 2 + x * scale}px"
+                style:top="{offset.y + cell / 2 + y * scale}px"
+                style:font-size="{12 * scale}px"
+                onpointerdown={(e) => e.stopPropagation()}
+            >
+                <!-- This sizes the field to its text. The space keeps it from collapsing when empty. -->
+                <span class="invisible whitespace-pre">{label || " "}</span>
+                <input
+                    type="text"
+                    aria-label="Edit label"
+                    value={label}
+                    autocomplete="off"
+                    spellcheck={false}
+                    class="absolute inset-y-0 left-[-1ch] w-[calc(100%+2ch)] px-[1ch] [text-align:inherit] text-transparent caret-foreground outline-none selection:bg-primary/30 selection:text-transparent"
+                    oninput={(e) => setLabel(e.currentTarget.value)}
+                    onkeydown={(e) => {
+                        if (e.isComposing || e.repeat) return;
+                        if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+                    }}
+                    onblur={() => {
+                        if (label !== label.trim()) setLabel(label.trim());
+                        editingId = null;
+                    }}
+                    {@attach (field) => field.select()}
                 />
             </div>
         {/if}
