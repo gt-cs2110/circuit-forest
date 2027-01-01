@@ -183,7 +183,7 @@
             e.stopPropagation();
         } else if (placingOffset) {
             e.stopPropagation();
-            editor.place(placingOffset);
+            editor.place(placingOffset, e.shiftKey);
         }
     }
     function handlePointerDown(e: PointerEvent) {
@@ -248,6 +248,7 @@
         editor.updateSelected((s) => ({ ...s, label }));
     }
     function handleDoubleClick(e: MouseEvent) {
+        if (editor.placing) return;
         // The target is always the container since gestures capture the pointer
         const id = document
             .elementFromPoint(e.clientX, e.clientY)
@@ -297,6 +298,7 @@
             { item: "Cut" },
             { item: "Copy" },
             { item: "Paste" },
+            { text: "Duplicate", action: () => editor.duplicateSelected() },
             { item: "Separator" },
             { text: "Delete", action: () => editor.removeSelected() },
         ]).catch((e) => editor.showError(e));
@@ -397,6 +399,11 @@
     const zoomOut = () => zoomBy(-1, pointer ?? undefined);
     const zoomReset = () => zoomTo(0, pointer ?? undefined);
 
+    function handleDuplicate() {
+        if (gesture || editor.placing) return;
+        commitFocused();
+        editor.duplicateSelected();
+    }
     function handleDelete() {
         // This is deprecated, but nothing else can delete text in a way that can be undone
         if (isTextField(document.activeElement)) document.execCommand("delete");
@@ -408,6 +415,7 @@
     }
     onMount(() =>
         onMenu({
+            duplicate: handleDuplicate,
             delete: handleDelete,
             "select-all": handleSelectAll,
             "zoom-in": zoomIn,

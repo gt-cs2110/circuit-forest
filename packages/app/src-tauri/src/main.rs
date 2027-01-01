@@ -18,6 +18,7 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let open = item("open", "Open...", Some("CmdOrCtrl+O"))?;
     let save = item("save", "Save", Some("CmdOrCtrl+S"))?;
 
+    let duplicate = item("duplicate", "Duplicate", Some("CmdOrCtrl+D"))?;
     // The predefined items only affect text, so the frontend handles these.
     let delete = item("delete", "Delete", None)?;
     let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
@@ -53,6 +54,7 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,
             &PredefinedMenuItem::paste(app, None)?,
+            &duplicate,
             &delete,
             &select_all,
         ],

@@ -218,8 +218,8 @@ class Editor {
         for (const { segment } of this.view.wires) this.viewport.wires.add(wireId(segment));
     }
 
-    /** Adds what's being placed, moved by an offset, and selects it. */
-    place(offset: Point) {
+    /** Adds what's being placed, moved by an offset, and selects it. `keep` allows placing it again. */
+    place(offset: Point, keep = false) {
         const { placing } = this;
         if (!placing) return;
 
@@ -238,8 +238,14 @@ class Editor {
             this.viewport.clearSelection();
             for (const id of ids) this.viewport.components.add(id);
             for (const wire of wires) this.viewport.wires.add(wireId(wire));
-            this.placing = null;
+            if (!keep) this.placing = null;
         });
+    }
+    /** Starts placing a copy of the selection. */
+    duplicateSelected() {
+        const components = this.selectedComponents.map((c) => c.spec);
+        const wires = this.selectedWires;
+        if (components.length + wires.length > 0) this.placing = { components, wires };
     }
     /** Converts the selection to text, or returns null if nothing is selected. */
     copySelected() {

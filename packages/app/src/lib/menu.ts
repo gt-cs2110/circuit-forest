@@ -4,6 +4,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 export type MenuAction =
     | "open"
     | "save"
+    | "duplicate"
     | "delete"
     | "select-all"
     | "new-circuit"
