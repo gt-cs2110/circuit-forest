@@ -13,6 +13,8 @@
 
     function update() {
         setMenuEnabled({
+            undo: editor.canUndo || typing,
+            redo: editor.canRedo || typing,
             duplicate: editor.canEditSelection,
             delete: editor.canEditSelection || typing,
             "select-all": editor.canSelectAll || typing,

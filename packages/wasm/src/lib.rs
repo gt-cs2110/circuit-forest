@@ -139,6 +139,35 @@ impl Project {
         Ok(self.repr.remove_circuit(Self::key(circuit)?)?)
     }
 
+    /// Groups every edit since the last commit so that they're undone together.
+    pub fn commit(&mut self) {
+        self.repr.commit();
+    }
+
+    /// Makes the current state the earliest one which can be returned to.
+    #[wasm_bindgen(js_name = clearHistory)]
+    pub fn clear_history(&mut self) {
+        self.repr.clear_history();
+    }
+
+    #[wasm_bindgen(js_name = canUndo)]
+    pub fn can_undo(&self) -> bool {
+        self.repr.can_undo()
+    }
+    #[wasm_bindgen(js_name = canRedo)]
+    pub fn can_redo(&self) -> bool {
+        self.repr.can_redo()
+    }
+
+    /// Undoes the last commit, returning the circuit whose contents or name changed (if any).
+    pub fn undo(&mut self) -> Result<Option<Ts<CircuitId>>> {
+        Ok(self.repr.undo().map(|k| CircuitId::from(k).into_ts()).transpose()?)
+    }
+    /// Redoes the last undone commit, returning the same thing as `undo`.
+    pub fn redo(&mut self) -> Result<Option<Ts<CircuitId>>> {
+        Ok(self.repr.redo().map(|k| CircuitId::from(k).into_ts()).transpose()?)
+    }
+
     /// Gets the layout of a circuit.
     pub fn view(&mut self, circuit: Ts<CircuitId>) -> Result<Ts<CircuitView>> {
         let circuit = self.circuit(circuit)?;

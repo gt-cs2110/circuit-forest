@@ -93,6 +93,8 @@ class Editor {
     activeSpecs = $derived(this.placing?.components ?? this.selectedComponents.map((c) => c.spec));
 
     // What can be done right now, which the menu bar also shows
+    canUndo = $state(false);
+    canRedo = $state(false);
     canEditSelection = $derived(this.hasSelection && !this.placing);
     canSelectAll = $derived(!this.isEmpty && !this.placing);
     canOrient = $derived(this.activeSpecs.some((s) => "orientation" in s.props));
@@ -118,7 +120,9 @@ class Editor {
 
     constructor() {
         this.#project = new Project();
-        this.show(this.#project.addCircuit());
+        const circuit = this.#project.addCircuit();
+        this.#project.clearHistory();
+        this.show(circuit);
     }
 
     // SIMULATION
@@ -166,7 +170,14 @@ class Editor {
         this.view = this.#project.view(id);
         this.meshes = this.#project.simulate(id);
         this.viewport = viewport;
+        this.canUndo = this.#project.canUndo();
+        this.canRedo = this.#project.canRedo();
 
+        // Undoing can remove components which are still selected.
+        const components = new Set(this.view.components.map((c) => c.id));
+        for (const component of viewport.components) {
+            if (!components.has(component)) viewport.components.delete(component);
+        }
         // Edits can merge or split wires, so some of the selected ones may no longer exist.
         const wires = new Set(this.view.wires.map((w) => wireId(w.segment)));
         for (const wire of viewport.wires) {
@@ -230,9 +241,30 @@ class Editor {
             this.showError(e);
             return false;
         }
+        this.#project.commit();
         this.dirty = true;
         this.show(this.circuit.id);
         return true;
+    }
+
+    undo() {
+        if (this.canUndo) this.#travel(() => this.#project.undo());
+    }
+    redo() {
+        if (this.canRedo) this.#travel(() => this.#project.redo());
+    }
+    /** Runs an undo or redo and shows the circuit it changed. */
+    #travel(run: () => CircuitId | undefined) {
+        const index = this.circuits.findIndex((c) => c.id === this.circuit.id);
+        const changed = run();
+        this.dirty = true;
+
+        // The current circuit might have been removed
+        const circuits = this.#project.circuits();
+        const current =
+            circuits.find((c) => c.id === this.circuit.id) ??
+            circuits[Math.min(index, circuits.length - 1)];
+        this.show(changed ?? current.id);
     }
 
     get #selected(): Items {
@@ -422,6 +454,7 @@ class Editor {
 
             const project = Project.fromSim(file.text);
             if (project.circuits().length === 0) project.addCircuit();
+            project.clearHistory();
 
             this.#project.free();
             this.#project = project;

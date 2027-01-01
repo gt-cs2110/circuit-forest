@@ -20,8 +20,11 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let save = item("save", "Save", Some("CmdOrCtrl+S"))?;
     let save_as = item("save-as", "Save As...", Some("CmdOrCtrl+Shift+S"))?;
 
-    let duplicate = item("duplicate", "Duplicate", Some("CmdOrCtrl+D"))?;
     // The predefined items only affect text, so the frontend handles these.
+    let undo = item("undo", "Undo", Some("CmdOrCtrl+Z"))?;
+    let redo_accelerator = if cfg!(windows) { "Ctrl+Y" } else { "CmdOrCtrl+Shift+Z" };
+    let redo = item("redo", "Redo", Some(redo_accelerator))?;
+    let duplicate = item("duplicate", "Duplicate", Some("CmdOrCtrl+D"))?;
     let delete = item("delete", "Delete", None)?;
     let select_all = item("select-all", "Select All", Some("CmdOrCtrl+A"))?;
     let search = item("search", "Search Components", Some("CmdOrCtrl+F"))?;
@@ -91,8 +94,8 @@ fn create_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         "&Edit",
         true,
         &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
+            &undo,
+            &redo,
             &separator,
             &PredefinedMenuItem::cut(app, None)?,
             &PredefinedMenuItem::copy(app, None)?,
