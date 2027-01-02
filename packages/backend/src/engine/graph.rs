@@ -123,18 +123,27 @@ pub(crate) fn check_subcircuit_loop(gmap: &CircuitGraphMap, key: CircuitKey, sub
 /// 
 /// For public facing applications, use [`crate::engine::Circuit::add_function_node`].
 pub(crate) fn add_function(gmap: &mut CircuitGraphMap, key: CircuitKey, c: ComponentFn) -> Result<FunctionKey, CircuitEditErr> {
-    let mut node = FunctionNode::new(c, gmap);
-    node.order.replace(gmap[key].order_index);
-    gmap[key].order_index = gmap[key].order_index.checked_add(1).unwrap();
+    // Check function can be constructed without issue:
+    if let ComponentFn::Subcircuit(sub) = &c {
+        check_subcircuit_loop(gmap, key, sub.key())?;
+    }
 
-    // Subcircuit special logic.
-    if let ComponentFn::Subcircuit(sub) = node.func {
+    let node = FunctionNode::new(c, gmap);
+    let f = gmap[key].functions.insert(node);
+    
+    // Property updates:
+    let oidx = gmap[key].order_index;
+    gmap[key][f].order.replace(oidx);
+    gmap[key].order_index = oidx.checked_add(1).unwrap();
+
+    // Subcircuit special logic:
+    if let ComponentFn::Subcircuit(sub) = gmap[key][f].func {
         check_subcircuit_loop(gmap, key, sub.key())?;
 
         // Keep track of new subcircuit reference.
         *gmap[key].subcircuit_ref_count(sub.key()) += 1;
     }
-    Ok(gmap[key].functions.insert(node))
+    Ok(f)
 }
 
 impl CircuitGraph {
