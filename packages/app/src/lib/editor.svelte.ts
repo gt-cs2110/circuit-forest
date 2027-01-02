@@ -82,6 +82,8 @@ class Editor {
 
     /** The components and wires being placed, either from the palette or by pasting. */
     placing = $state.raw<NewItems | null>(null);
+    /** Whether what's being placed is being dragged, so it's placed when the pointer is released. */
+    dragging = false;
     defaultBitsize = $state(1);
     zoomLevel = $state(0);
     canvasSize = $state.deep({ width: 0, height: 0 });

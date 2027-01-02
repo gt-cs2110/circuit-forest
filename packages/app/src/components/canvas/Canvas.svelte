@@ -351,7 +351,13 @@
         }
     }
 
-    function handlePointerUp() {
+    function handlePointerUp(e: PointerEvent) {
+        if (editor.dragging && placingOffset) {
+            editor.dragging = false;
+            commitFocused();
+            editor.place(placingOffset, e.shiftKey);
+            return;
+        }
         const finished = gesture;
         gesture = null;
         switch (finished?.type) {
