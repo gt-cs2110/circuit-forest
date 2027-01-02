@@ -17,6 +17,8 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
     {
         category: "Wiring",
         items: [
+            { type: "Pin", is_input: true, bitsize, orientation },
+            { type: "Pin", is_input: false, bitsize, orientation: "West" },
             { type: "Constant", value: "0", orientation },
             { type: "Probe", orientation },
             { type: "Tunnel", orientation },

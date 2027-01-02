@@ -23,6 +23,7 @@ use types::*;
 pub enum Error {
     InvalidId,
     InvalidWire,
+    InvalidValue,
     OutOfBounds,
     UnsupportedComponent(&'static str),
     Convert(tsify::Error),
@@ -34,6 +35,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::InvalidId => write!(f, "invalid ID"),
             Self::InvalidWire => write!(f, "wires must be horizontal or vertical"),
+            Self::InvalidValue => write!(f, "invalid value"),
             Self::OutOfBounds => write!(f, "position is out of bounds"),
             Self::UnsupportedComponent(name) => write!(f, "{name} components are not supported yet"),
             Self::Convert(e) => e.fmt(f),
@@ -198,6 +200,7 @@ impl Project {
                     },
                     bounds: c.bounds.into(),
                     ports,
+                    input: circuit.get_input(key).map(|v| v.to_string()),
                 })
             })
             .collect::<Result<_>>()?;
@@ -307,6 +310,14 @@ impl Project {
             .map(|u| Ok(((&u.id).try_into()?, (&u.spec).try_into()?)))
             .collect::<Result<Vec<_>>>()?;
         Ok(self.circuit(circuit)?.batch_construct_and_overwrite(items, [])?)
+    }
+
+    /// Sets the bits of an input pin.
+    #[wasm_bindgen(js_name = setInput)]
+    pub fn set_input(&mut self, circuit: Ts<CircuitId>, component: Ts<ComponentId>, value: &str) -> Result<()> {
+        let key = (&component.to_rust()?).try_into()?;
+        let value = value.parse().map_err(|_| Error::InvalidValue)?;
+        Ok(self.circuit(circuit)?.set_input(key, value)?)
     }
 
     /// Moves all of the items, or none of them if this throws.
