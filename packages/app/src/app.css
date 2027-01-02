@@ -50,6 +50,8 @@
 
 @layer base {
     html {
+        @apply overscroll-none;
+
         --port: var(--color-orange-500);
 
         --primary: var(--color-blue-500);
