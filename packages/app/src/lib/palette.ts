@@ -20,7 +20,7 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Pin", is_input: true, bitsize, orientation },
             { type: "Pin", is_input: false, bitsize, orientation: "West" },
             { type: "Constant", value: "0", orientation },
-            { type: "Probe", orientation },
+            { type: "Probe", orientation: "South" },
             { type: "Tunnel", orientation },
             { type: "Power" },
             { type: "Ground" },
