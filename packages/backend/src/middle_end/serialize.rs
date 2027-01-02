@@ -129,6 +129,7 @@ pub struct ComponentInfo {
 /// 
 /// This is stored in the "properties" field of a [`ComponentInfo`].
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct ComponentPropertiesInfo {
     /// Label.
     pub label: String,

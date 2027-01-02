@@ -115,6 +115,23 @@
 
     const opposite = { East: "West", West: "East", North: "South", South: "North" } as const;
 
+    const splitter = $derived.by(() => {
+        if (props.type !== "Splitter") return "";
+        const { orientation, handedness } = props;
+        const length = isHorizontal(orientation) ? height : width;
+        // Starts facing east with the joined port in the top left
+        const point = (x: number, y: number) => {
+            if (orientation === "West" || orientation === "North") x = 2 - x;
+            if (handedness === "DownRight") y = length - y;
+            return isHorizontal(orientation) ? `${x * G} ${y * G}` : `${y * G} ${x * G}`;
+        };
+        const fanouts = Array.from({ length: length / 2 }, (_, i) => 2 * (i + 1));
+        return [
+            `M ${point(0, 0)} L ${point(1, 1)} L ${point(1, length)}`,
+            ...fanouts.map((y) => `M ${point(1, y)} L ${point(2, y)}`),
+        ].join(" ");
+    });
+
     const tunnel = $derived.by(() => {
         if (props.type !== "Tunnel") return { outline: "", x: 0, y: 0 };
         const tip = G / 2;
@@ -149,19 +166,20 @@
     </text>
 {/snippet}
 
-{#snippet mark(content: string, { x, y }: { x: number; y: number })}
+{#snippet mark(content: string, { x, y }: { x: number; y: number }, color = "var(--color-black)")}
     <text
         {x}
         {y}
         text-anchor="middle"
+        fill={color}
         stroke="none"
-        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
+        class="pointer-events-none translate-y-[0.5cap] font-mono text-xxs select-none"
     >
         {content}
     </text>
 {/snippet}
 
-<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)" stroke-width="1.5">
+<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)">
     {#if props.type === "Gate"}
         {const { body, negated } = $derived(gates[props.kind])}
         <g transform={rotation(props.orientation, w, h)}>
@@ -186,12 +204,20 @@
         <g transform={rotation(props.orientation, w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
-        {@render mark("0", firstPort(opposite[props.orientation], props.handedness))}
+        {@render mark(
+            "0",
+            firstPort(opposite[props.orientation], props.handedness),
+            "var(--color-component-stroke)",
+        )}
     {:else if props.type === "Demux" || props.type === "Decoder"}
         <g transform={rotation(opposite[props.orientation], w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
-        {@render mark("0", firstPort(props.orientation, props.handedness))}
+        {@render mark(
+            "0",
+            firstPort(props.orientation, props.handedness),
+            "var(--color-component-stroke)",
+        )}
     {:else if
         props.type === "Adder" ||
         props.type === "Subtractor" ||
@@ -202,7 +228,7 @@
     }
         <rect width={w} height={h} />
         <path
-            d={props.type === "Shifter" ? shifts[props.shift_type] : operators[props.type]}
+            d={props.type === "Shifter" ? shifts[props.shiftType] : operators[props.type]}
             transform="translate({w / 2} {h / 2})"
             stroke="var(--color-black)"
             stroke-width="2"
@@ -222,9 +248,9 @@
             {@render mark(symbol, besidePort(props.orientation, (i + 1) * G))}
         {/each}
     {:else if props.type === "BitExtender"}
-        {const sizes = $derived([props.in_bitsize, props.out_bitsize])}
+        {const sizes = $derived([props.inBitsize, props.outBitsize])}
         <rect width={w} height={h} />
-        {@render mark(extensions[props.ext_type], { x: w / 2, y: 9 })}
+        {@render mark(extensions[props.extType], { x: w / 2, y: 9 })}
         {@render mark(
             (props.orientation === "West" ? sizes.toReversed() : sizes).join(
                 arrows[props.orientation],
@@ -232,6 +258,14 @@
             { x: w / 2, y: h / 2 },
         )}
         {@render mark("extend", { x: w / 2, y: h - 9 })}
+    {:else if props.type === "Splitter"}
+        <path
+            d={splitter}
+            fill="none"
+            stroke="var(--color-wire-multi)"
+            stroke-width="3"
+            stroke-linecap="square"
+        />
     {:else if props.type === "Tunnel"}
         <polygon points={tunnel.outline} />
         {@render text(label, tunnel.x, tunnel.y)}
@@ -243,7 +277,7 @@
         <rect
             width={w}
             height={h}
-            rx={props.is_input ? 0 : G}
+            rx={props.isInput ? 0 : G}
             fill={pinColor}
             stroke={pinColor && `color-mix(in oklab, ${pinColor}, black 35%)`}
         />
@@ -288,7 +322,7 @@
             {/if}
         </g>
     {:else}
-        <!-- TODO: splitter -->
+        <!-- TODO: subcircuit -->
         <rect width={w} height={h} />
         {@render text(typeName(props)[0], w / 2, h / 2)}
     {/if}

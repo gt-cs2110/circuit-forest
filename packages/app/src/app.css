@@ -79,7 +79,7 @@
         --canvas-background: var(--color-zinc-200);
         --canvas-dots: var(--color-zinc-800);
         --component-fill: var(--color-white);
-        --component-stroke: var(--color-zinc-500);
+        --component-stroke: var(--color-zinc-600);
         --component-fill-muted: var(--color-zinc-300);
 
         --wire-high: var(--color-green-500);

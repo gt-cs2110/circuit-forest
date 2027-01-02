@@ -12,8 +12,11 @@
     import type { Snippet } from "svelte";
     import { isLabelInside, typeName } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
+    import { isHorizontal } from "@/lib/geometry";
     import { gateKinds, getBitsize, withBitsize } from "@/lib/palette";
     import { settings } from "@/lib/settings.svelte";
+    import { countFanouts, formatFanouts, parseFanouts, splitEvenly } from "@/lib/splitter";
+    import BitGroups from "../fields/BitGroups.svelte";
     import Checkbox from "../fields/Checkbox.svelte";
     import NumberField from "../fields/NumberField.svelte";
     import Segmented from "../fields/Segmented.svelte";
@@ -26,22 +29,18 @@
         { label: "S", name: "South", value: "South" },
         { label: "W", name: "West", value: "West" },
     ];
-    const handednesses: { label: string; value: Handedness }[] = [
-        { label: "Top/Left", value: "TopLeft" },
-        { label: "Bottom/Right", value: "DownRight" },
-    ];
     const signednesses: { label: string; value: Multiplier["signedness"] }[] = [
         { label: "Unsigned", value: "Unsigned" },
         { label: "Signed", value: "TwosComplement" },
     ];
-    const shiftTypes: { label: string; value: Shifter["shift_type"] }[] = [
+    const shiftTypes: { label: string; value: Shifter["shiftType"] }[] = [
         { label: "Logical Left", value: "LogicalLeft" },
         { label: "Logical Right", value: "LogicalRight" },
         { label: "Rotate Left", value: "RotateLeft" },
         { label: "Rotate Right", value: "RotateRight" },
         { label: "Arithmetic Right", value: "ArithmeticRight" },
     ];
-    const extensionTypes: { label: string; value: BitExtender["ext_type"] }[] = [
+    const extensionTypes: { label: string; value: BitExtender["extType"] }[] = [
         { label: "Zero", value: "Zero" },
         { label: "One", value: "One" },
         { label: "Sign", value: "Sign" },
@@ -73,14 +72,36 @@
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
     const selsize = $derived(common((p) => ("selsize" in p ? p.selsize : undefined)));
+    const fanouts = $derived(
+        common((p) => (p.type === "Splitter" ? countFanouts(p.bitFanouts) : undefined)),
+    );
+    const fanoutBits = $derived(
+        common((p) => (p.type === "Splitter" ? formatFanouts(p.bitFanouts) : undefined)),
+    );
+    const minBitsize = $derived(Math.min(...specs.map((s) => getBitsize(s.props) ?? 64)));
     const signedness = $derived(common((p) => ("signedness" in p ? p.signedness : undefined)));
-    const shiftType = $derived(common((p) => ("shift_type" in p ? p.shift_type : undefined)));
-    const inBitsize = $derived(common((p) => ("in_bitsize" in p ? p.in_bitsize : undefined)));
-    const outBitsize = $derived(common((p) => ("out_bitsize" in p ? p.out_bitsize : undefined)));
-    const extensionType = $derived(common((p) => ("ext_type" in p ? p.ext_type : undefined)));
-    const inputs = $derived(common((p) => ("n_inputs" in p ? p.n_inputs : undefined)));
+    const shiftType = $derived(common((p) => ("shiftType" in p ? p.shiftType : undefined)));
+    const inBitsize = $derived(common((p) => ("inBitsize" in p ? p.inBitsize : undefined)));
+    const outBitsize = $derived(common((p) => ("outBitsize" in p ? p.outBitsize : undefined)));
+    const extensionType = $derived(common((p) => ("extType" in p ? p.extType : undefined)));
+    const inputs = $derived(common((p) => ("nInputs" in p ? p.nInputs : undefined)));
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
+    const horizontal = $derived(
+        common((p) => ("orientation" in p ? isHorizontal(p.orientation) : undefined)),
+    );
+    const handednesses = $derived.by((): { label: string; name?: string; value: Handedness }[] => {
+        if (horizontal?.value === undefined) {
+            return [
+                { label: "T/L", name: "Top/Left", value: "TopLeft" },
+                { label: "B/R", name: "Bottom/Right", value: "DownRight" },
+            ];
+        }
+        return [
+            { label: horizontal.value ? "Top" : "Left", value: "TopLeft" },
+            { label: horizontal.value ? "Bottom" : "Right", value: "DownRight" },
+        ];
+    });
     const alignment = $derived(common((p) => (p.type === "Text" ? p.alignment : undefined)));
     const hasProperties = $derived(
         kind ||
@@ -117,6 +138,14 @@
     });
     const isConstant = $derived(specs.every((s) => s.props.type === "Constant"));
 
+    function setFanoutBits(input: string) {
+        try {
+            const bitFanouts = parseFanouts(input, minBitsize);
+            editor.updateSelectedProps((p) => (p.type === "Splitter" ? { ...p, bitFanouts } : p));
+        } catch (e) {
+            editor.showError(e);
+        }
+    }
     function setConstant(value: bigint) {
         editor.updateSelectedProps((p) => {
             if (p.type !== "Constant") return p;
@@ -245,9 +274,9 @@
                     value={shiftType.value}
                     columns={2}
                     stacked
-                    onselect={(shift_type) =>
+                    onselect={(shiftType) =>
                         editor.updateSelectedProps((p) =>
-                            "shift_type" in p ? { ...p, shift_type } : p,
+                            "shiftType" in p ? { ...p, shiftType } : p,
                         )
                     }
                 />
@@ -258,9 +287,9 @@
                     value={inBitsize.value}
                     min={1}
                     max={64}
-                    oncommit={(in_bitsize) =>
+                    oncommit={(inBitsize) =>
                         editor.updateSelectedProps((p) =>
-                            "in_bitsize" in p ? { ...p, in_bitsize } : p,
+                            "inBitsize" in p ? { ...p, inBitsize } : p,
                         )
                     }
                 />
@@ -271,9 +300,9 @@
                     value={outBitsize.value}
                     min={1}
                     max={64}
-                    oncommit={(out_bitsize) =>
+                    oncommit={(outBitsize) =>
                         editor.updateSelectedProps((p) =>
-                            "out_bitsize" in p ? { ...p, out_bitsize } : p,
+                            "outBitsize" in p ? { ...p, outBitsize } : p,
                         )
                     }
                 />
@@ -283,10 +312,8 @@
                     label="Extension"
                     options={extensionTypes}
                     value={extensionType.value}
-                    onselect={(ext_type) =>
-                        editor.updateSelectedProps((p) =>
-                            "ext_type" in p ? { ...p, ext_type } : p,
-                        )
+                    onselect={(extType) =>
+                        editor.updateSelectedProps((p) => ("extType" in p ? { ...p, extType } : p))
                     }
                 />
             {/if}
@@ -307,10 +334,8 @@
                     value={inputs.value}
                     min={2}
                     max={8}
-                    oncommit={(n_inputs) =>
-                        editor.updateSelectedProps((p) =>
-                            "n_inputs" in p ? { ...p, n_inputs } : p,
-                        )
+                    oncommit={(nInputs) =>
+                        editor.updateSelectedProps((p) => ("nInputs" in p ? { ...p, nInputs } : p))
                     }
                 />
             {/if}
@@ -348,6 +373,47 @@
                             p.type === "Text" ? { ...p, alignment } : p,
                         )
                     }
+                />
+            {/if}
+        </div>
+    {/if}
+    {#if fanouts}
+        <div class="space-y-2 px-4 py-3">
+            <NumberField
+                label="Fanouts"
+                value={fanouts.value}
+                min={1}
+                max={minBitsize}
+                oncommit={(fanouts) =>
+                    editor.updateSelectedProps((p) =>
+                        p.type === "Splitter"
+                            ? { ...p, bitFanouts: splitEvenly(p.bitsize, fanouts) }
+                            : p,
+                    )
+                }
+            />
+            {#if
+                fanoutBits?.value !== undefined &&
+                bitsize?.value !== undefined &&
+                specs[0].props.type === "Splitter"
+            }
+                <BitGroups
+                    bitsize={bitsize.value}
+                    value={specs[0].props.bitFanouts}
+                    oncommit={(bitFanouts) =>
+                        editor.updateSelectedProps((p) =>
+                            p.type === "Splitter" ? { ...p, bitFanouts } : p,
+                        )
+                    }
+                />
+            {/if}
+            {#if fanoutBits}
+                <TextField
+                    label="Fanout Bits"
+                    value={fanoutBits.value}
+                    mono
+                    stacked
+                    oncommit={setFanoutBits}
                 />
             {/if}
         </div>

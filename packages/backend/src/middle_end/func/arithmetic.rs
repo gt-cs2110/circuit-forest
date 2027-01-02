@@ -249,6 +249,7 @@ impl PhysicalComponent for Comparator {
 /// A shifter component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="serde", serde(rename_all="camelCase"))]
 #[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Shifter {
     #[cfg_attr(feature="ts", tsify(type="number"))]
@@ -288,6 +289,7 @@ impl PhysicalComponent for Shifter {
 /// A bit extender component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="serde", serde(rename_all="camelCase"))]
 #[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct BitExtender {
     #[cfg_attr(feature="ts", tsify(type="number"))]
