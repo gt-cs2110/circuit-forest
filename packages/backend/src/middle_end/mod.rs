@@ -88,6 +88,14 @@ impl std::fmt::Debug for CircuitArea {
     }
 }
 
+/// Information about a middle-end component port.
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct ComponentPort {
+    /// The coordinate the port is at.
+    pub coord: Coord,
+    /// The name of the port (if one exists).
+    pub name: Option<String>
+}
 /// Properties of a middle-end component.
 #[derive(Debug)]
 pub struct ComponentProps {
@@ -100,8 +108,8 @@ pub struct ComponentProps {
     pub origin: Coord,
     /// The bounds of the component.
     pub bounds: [Coord; 2],
-    /// The location of all ports for the component.
-    pub ports: Vec<Coord>,
+    /// The location and name of all ports for the component.
+    pub ports: Vec<ComponentPort>,
     /// The engine function (if one exists).
     pub gate: Option<FunctionKey>,
 
@@ -358,6 +366,11 @@ impl MiddleCircuit<'_> {
             .into_absolute(origin)
             .ok_or(ReprEditErr::ComponentOutOfBounds)?;
 
+        let mut port_names = inner.port_names();
+        let ports = ports.into_iter()
+            .enumerate()
+            .map(|(i, coord)| ComponentPort { coord, name: port_names.get_mut(i).map(std::mem::take) })
+            .collect();
         let props = ComponentProps {
             label: label.to_string(),
             label_location,
@@ -407,7 +420,7 @@ impl MiddleCircuit<'_> {
         if matches!(props.inner, PhysicalComponentEnum::Tunnel(_)) {
             if !props.label.is_empty() {
             // Add tunnel to wire set:
-                let &[coord] = props.ports.as_slice() else { unreachable!("Tunnel should have 1 port") };
+                let &[ComponentPort { coord, name: _ }] = props.ports.as_slice() else { unreachable!("Tunnel should have 1 port") };
                 let sym = tunnel_interner.add_ref(&props.label);
                 assert!(
                     wires.add_tunnel(coord, key, sym, &mut finalizer),
@@ -416,9 +429,9 @@ impl MiddleCircuit<'_> {
             }
         } else {
             // Add port to wire set:
-            for (index, &c) in props.ports.iter().enumerate() {
+            for (index, &ComponentPort { coord, name: _ }) in props.ports.iter().enumerate() {
                 assert!(
-                    wires.add_port(c, key, index, &mut finalizer),
+                    wires.add_port(coord, key, index, &mut finalizer),
                     "Expected port addition to be successful"
                 );
             }
@@ -924,7 +937,7 @@ mod tests {
         let buffer = circuit.add_component(AddComponentArgs::unlabeled(inner, (10, 10))).unwrap();
         let ports = circuit.get_component(buffer).unwrap().ports.clone();
         let constant = |value, index: usize| {
-            AddComponentArgs::unlabeled(Constant::new(value, Orientation::East), ports[index])
+            AddComponentArgs::unlabeled(Constant::new(value, Orientation::East), ports[index].coord)
         };
         let selector = circuit.add_component(constant(bitarr![1], 0)).unwrap();
         circuit.add_component(constant(bitarr![1], 1)).unwrap();

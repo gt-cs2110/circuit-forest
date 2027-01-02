@@ -9,10 +9,10 @@ use std::collections::HashMap;
 
 use circuitsim_engine::engine::state::ValueIssue;
 use circuitsim_engine::engine::{CircuitKey, FunctionPort, ValueKey};
-use circuitsim_engine::middle_end::func::{PhysicalComponent, PhysicalComponentKind};
+use circuitsim_engine::middle_end::func::PhysicalComponentKind;
 use circuitsim_engine::middle_end::serialize::{CircuitFile, SerdeError};
 use circuitsim_engine::middle_end::wire::Wire;
-use circuitsim_engine::middle_end::{MiddleCircuit, MiddleRepr, ReprEditErr};
+use circuitsim_engine::middle_end::{ComponentPort, MiddleCircuit, MiddleRepr, ReprEditErr};
 use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
@@ -182,13 +182,12 @@ impl Project {
 
         let components = circuit.get_components()
             .map(|(key, c)| {
-                let mut names = c.inner.port_names().into_iter();
                 let ports = c.ports.iter()
                     .enumerate()
-                    .map(|(index, &position)| PortView {
-                        position: position.into(),
-                        name: names.next(),
-                        mesh: wire_set.find_key(position).map(Into::into),
+                    .map(|(index, &ComponentPort { coord, ref name })| PortView {
+                        position: coord.into(),
+                        name: name.clone(),
+                        mesh: wire_set.find_key(coord).map(Into::into),
                         bitsize: c.gate.map(|gate| state.get_port_value(FunctionPort { gate, index }).len()),
                     })
                     .collect();
@@ -225,12 +224,12 @@ impl Project {
             .map(|(_, key)| (key, Vec::new()))
             .collect();
         for (_, c) in circuit.get_components() {
-            for (index, &position) in c.ports.iter().enumerate() {
-                let Some(key) = wire_set.find_key(position) else { continue };
+            for (index, &ComponentPort { coord, name: _ }) in c.ports.iter().enumerate() {
+                let Some(key) = wire_set.find_key(coord) else { continue };
                 let drivers = drivers.entry(key).or_default();
                 let value = c.gate.and_then(|gate| circuit.get_driven_value(FunctionPort { gate, index }));
                 if let Some(value) = value {
-                    drivers.push(Driver { position: position.into(), value: value.to_string() });
+                    drivers.push(Driver { position: coord.into(), value: value.to_string() });
                 }
             }
         }
