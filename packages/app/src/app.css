@@ -38,6 +38,8 @@
     --color-wire-high-foreground: var(--wire-high-foreground);
     --color-wire-low: var(--wire-low);
     --color-wire-floating: var(--wire-floating);
+    --color-wire-multi: var(--wire-multi);
+    --color-wire-multi-floating: var(--wire-multi-floating);
     --color-wire-error: var(--wire-error);
     --color-wire-mismatch: var(--wire-mismatch);
 }
@@ -82,6 +84,8 @@
         --wire-high-foreground: var(--color-white);
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-700);
+        --wire-multi: var(--color-black);
+        --wire-multi-floating: var(--color-blue-900);
         --wire-error: var(--color-red-500);
         --wire-mismatch: var(--color-orange-500);
     }
@@ -106,6 +110,8 @@
         --wire-high-foreground: var(--color-black);
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-700);
+        --wire-multi: var(--color-black);
+        --wire-multi-floating: var(--color-blue-900);
         --wire-error: var(--color-red-500);
         --wire-mismatch: var(--color-orange-500);
     }
@@ -130,6 +136,8 @@
         --wire-high-foreground: var(--color-black);
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-600);
+        --wire-multi: var(--color-zinc-400);
+        --wire-multi-floating: var(--color-blue-800);
         --wire-error: var(--color-red-500);
         --wire-mismatch: var(--color-orange-500);
     }
@@ -154,6 +162,8 @@
         --wire-high-foreground: var(--color-black);
         --wire-low: var(--color-green-700);
         --wire-floating: var(--color-blue-600);
+        --wire-multi: var(--color-zinc-400);
+        --wire-multi-floating: var(--color-blue-800);
         --wire-error: var(--color-red-500);
         --wire-mismatch: var(--color-orange-500);
     }
