@@ -106,6 +106,8 @@ pub enum ComponentProps {
     Gate(func::Gate),
     Not(func::Not),
     TriState(func::TriState),
+    Adder(func::Adder),
+    Subtractor(func::Subtractor),
     Text(func::Text),
     Subcircuit { circuit: CircuitId },
 }
@@ -127,6 +129,8 @@ impl TryFrom<&ComponentProps> for PhysicalComponentEnum {
             ComponentProps::Gate(c) => c.into(),
             ComponentProps::Not(c) => c.into(),
             ComponentProps::TriState(c) => c.into(),
+            ComponentProps::Adder(c) => c.into(),
+            ComponentProps::Subtractor(c) => c.into(),
             ComponentProps::Text(c) => c.into(),
             ComponentProps::Subcircuit { ref circuit } => func::Subcircuit::new(circuit.try_into()?).into(),
         })
@@ -148,6 +152,8 @@ impl From<PhysicalComponentEnum> for ComponentProps {
             PhysicalComponentEnum::Gate(c) => Self::Gate(c),
             PhysicalComponentEnum::Not(c) => Self::Not(c),
             PhysicalComponentEnum::TriState(c) => Self::TriState(c),
+            PhysicalComponentEnum::Adder(c) => Self::Adder(c),
+            PhysicalComponentEnum::Subtractor(c) => Self::Subtractor(c),
             PhysicalComponentEnum::Text(c) => Self::Text(c),
             PhysicalComponentEnum::Subcircuit(c) => Self::Subcircuit { circuit: c.key().into() },
         }

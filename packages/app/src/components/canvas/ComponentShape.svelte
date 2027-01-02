@@ -137,6 +137,15 @@
         <g transform={rotation(opposite[props.orientation], w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
+    {:else if props.type === "Adder" || props.type === "Subtractor"}
+        <rect width={w} height={h} />
+        <path
+            d="M {1.5 * G} {2 * G} h {G} {props.type === 'Adder'
+                ? `m ${-G / 2} ${-G / 2} v ${G}`
+                : ''}"
+            stroke="var(--color-black)"
+            stroke-width="2"
+        />
     {:else if props.type === "Tunnel"}
         <polygon points={tunnel.outline} />
         {@render text(label, tunnel.x, tunnel.y)}

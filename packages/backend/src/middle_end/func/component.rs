@@ -101,5 +101,7 @@ component_enum! {
         Text, Subcircuit,
         //Gates
         Gate, Not, TriState,
+        // Arithmetic
+        Adder, Subtractor,
     }
 }

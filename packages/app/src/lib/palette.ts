@@ -43,6 +43,13 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
         ],
     },
     {
+        category: "Arithmetic",
+        items: [
+            { type: "Adder", bitsize, orientation },
+            { type: "Subtractor", bitsize, orientation },
+        ],
+    },
+    {
         category: "Misc",
         items: [{ type: "Text", alignment: "Center" }],
     },
