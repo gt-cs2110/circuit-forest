@@ -15,6 +15,8 @@
     import { isHorizontal } from "@/lib/geometry";
     import { gateKinds, getBitsize, withBitsize } from "@/lib/palette";
     import { settings } from "@/lib/settings.svelte";
+    import { countOutputs, formatOutputs, parseOutputs, splitEvenly } from "@/lib/splitter";
+    import BitGroups from "../fields/BitGroups.svelte";
     import Checkbox from "../fields/Checkbox.svelte";
     import NumberField from "../fields/NumberField.svelte";
     import Segmented from "../fields/Segmented.svelte";
@@ -70,6 +72,13 @@
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
     const selsize = $derived(common((p) => ("selsize" in p ? p.selsize : undefined)));
+    const outputs = $derived(
+        common((p) => (p.type === "Splitter" ? countOutputs(p.bit_outputs) : undefined)),
+    );
+    const outputBits = $derived(
+        common((p) => (p.type === "Splitter" ? formatOutputs(p.bit_outputs) : undefined)),
+    );
+    const minBitsize = $derived(Math.min(...specs.map((s) => getBitsize(s.props) ?? 64)));
     const signedness = $derived(common((p) => ("signedness" in p ? p.signedness : undefined)));
     const shiftType = $derived(common((p) => ("shift_type" in p ? p.shift_type : undefined)));
     const inBitsize = $derived(common((p) => ("in_bitsize" in p ? p.in_bitsize : undefined)));
@@ -129,6 +138,14 @@
     });
     const isConstant = $derived(specs.every((s) => s.props.type === "Constant"));
 
+    function setOutputBits(input: string) {
+        try {
+            const bit_outputs = parseOutputs(input, minBitsize);
+            editor.updateSelectedProps((p) => (p.type === "Splitter" ? { ...p, bit_outputs } : p));
+        } catch (e) {
+            editor.showError(e);
+        }
+    }
     function setConstant(value: bigint) {
         editor.updateSelectedProps((p) => {
             if (p.type !== "Constant") return p;
@@ -360,6 +377,47 @@
                             p.type === "Text" ? { ...p, alignment } : p,
                         )
                     }
+                />
+            {/if}
+        </div>
+    {/if}
+    {#if outputs}
+        <div class="space-y-2 px-4 py-3">
+            <NumberField
+                label="Outputs"
+                value={outputs.value}
+                min={1}
+                max={minBitsize}
+                oncommit={(outputs) =>
+                    editor.updateSelectedProps((p) =>
+                        p.type === "Splitter"
+                            ? { ...p, bit_outputs: splitEvenly(p.bitsize, outputs) }
+                            : p,
+                    )
+                }
+            />
+            {#if
+                outputBits?.value !== undefined &&
+                bitsize?.value !== undefined &&
+                specs[0].props.type === "Splitter"
+            }
+                <BitGroups
+                    bitsize={bitsize.value}
+                    value={specs[0].props.bit_outputs}
+                    oncommit={(bit_outputs) =>
+                        editor.updateSelectedProps((p) =>
+                            p.type === "Splitter" ? { ...p, bit_outputs } : p,
+                        )
+                    }
+                />
+            {/if}
+            {#if outputBits}
+                <TextField
+                    label="Output Bits"
+                    value={outputBits.value}
+                    mono
+                    stacked
+                    oncommit={setOutputBits}
                 />
             {/if}
         </div>

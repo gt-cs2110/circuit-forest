@@ -117,17 +117,18 @@
 
     const splitter = $derived.by(() => {
         if (props.type !== "Splitter") return "";
-        const { bitsize, orientation, handedness } = props;
+        const { orientation, handedness } = props;
+        const length = isHorizontal(orientation) ? height : width;
         // Starts facing east with the joined port in the top left
         const point = (x: number, y: number) => {
             if (orientation === "West" || orientation === "North") x = 2 - x;
-            if (handedness === "DownRight") y = 2 * bitsize - y;
+            if (handedness === "DownRight") y = length - y;
             return isHorizontal(orientation) ? `${x * G} ${y * G}` : `${y * G} ${x * G}`;
         };
-        const bits = Array.from({ length: bitsize }, (_, i) => 2 * (i + 1));
+        const outputs = Array.from({ length: length / 2 }, (_, i) => 2 * (i + 1));
         return [
-            `M ${point(0, 0)} L ${point(1, 1)} L ${point(1, 2 * bitsize)}`,
-            ...bits.map((y) => `M ${point(1, y)} L ${point(2, y)}`),
+            `M ${point(0, 0)} L ${point(1, 1)} L ${point(1, length)}`,
+            ...outputs.map((y) => `M ${point(1, y)} L ${point(2, y)}`),
         ].join(" ");
     });
 

@@ -122,6 +122,23 @@ impl PhysicalComponent for Ground {
     }
 }
 
+/// The split port that each bit of a splitter goes to, starting from the lowest bit.
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="serde", serde(from="Vec<Option<u8>>", into="Vec<Option<u8>>"))]
+struct BitOutputs([Option<u8>; 64]);
+impl From<Vec<Option<u8>>> for BitOutputs {
+    fn from(outputs: Vec<Option<u8>>) -> Self {
+        Self(std::array::from_fn(|i| outputs.get(i).copied().flatten().filter(|&o| o < 64)))
+    }
+}
+impl From<BitOutputs> for Vec<Option<u8>> {
+    fn from(BitOutputs(outputs): BitOutputs) -> Self {
+        let len = outputs.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+        outputs[..len].to_vec()
+    }
+}
+
 /// A splitter component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
@@ -129,22 +146,34 @@ impl PhysicalComponent for Ground {
 pub struct Splitter {
     #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
+    #[cfg_attr(feature="ts", tsify(type="(number | undefined)[]"))]
+    bit_outputs: BitOutputs,
     orientation: Orientation,
     handedness: Handedness
 }
 impl Splitter {
-    /// Creates a new instance of the splitter with specified bitsize.
-    pub fn new(bitsize: u8, orientation: Orientation, handedness: Handedness) -> Self {
+    /// Creates a new instance of the splitter with specified bitsize,
+    /// and the split port that each bit goes to (starting from the lowest bit).
+    pub fn new(bitsize: u8, bit_outputs: Vec<Option<u8>>, orientation: Orientation, handedness: Handedness) -> Self {
         Self {
             bitsize: BitSize::new_clamped(bitsize),
+            bit_outputs: bit_outputs.into(),
             orientation,
             handedness
         }
     }
+
+    fn bit_outputs(&self) -> &[Option<u8>] {
+        &self.bit_outputs.0[..usize::from(self.bitsize.get())]
+    }
+
+    fn n_outputs(&self) -> u8 {
+        self.bit_outputs().iter().flatten().max().map_or(1, |o| o + 1)
+    }
 }
 impl PhysicalComponent for Splitter {
     fn init_engine(&self) -> Option<func::ComponentFn> {
-        Some(func::Splitter::new_asc(self.bitsize.get()).into())
+        Some(func::Splitter::new(self.bitsize.get(), self.n_outputs(), self.bit_outputs().iter().copied()).into())
     }
 
     fn component_name(&self) -> &'static str {
@@ -152,17 +181,31 @@ impl PhysicalComponent for Splitter {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        let bitsize = i32::from(self.bitsize.get());
+        let n_outputs = i32::from(self.n_outputs());
         let mut ports = vec![(0, 0)];
-        ports.extend((1..=bitsize).rev().map(|i| (2, -2 * i)));
+        ports.extend((1..=n_outputs).rev().map(|i| (2, -2 * i)));
 
-        RelativeComponentBounds { bounds: [(0, -2 * bitsize), (2, 0)], ports }
+        RelativeComponentBounds { bounds: [(0, -2 * n_outputs), (2, 0)], ports }
             .orient(self.orientation, self.handedness)
     }
 
     fn port_names(&self) -> Vec<String> {
         let mut names = vec!["All bits".to_string()];
-        names.extend((0..self.bitsize.get()).map(|i| format!("Bit {i}")));
+        names.extend((0..self.n_outputs()).map(|output| {
+            // Ranges of bits from highest to lowest
+            let mut ranges: Vec<(usize, usize)> = vec![];
+            for (bit, _) in self.bit_outputs().iter().enumerate().rev().filter(|&(_, &o)| o == Some(output)) {
+                match ranges.last_mut() {
+                    Some((_, low)) if *low == bit + 1 => *low = bit,
+                    _ => ranges.push((bit, bit)),
+                }
+            }
+            let bits: Vec<_> = ranges.iter()
+                .map(|(high, low)| if high == low { high.to_string() } else { format!("{high}:{low}") })
+                .collect();
+            let is_single = matches!(ranges[..], [(high, low)] if high == low);
+            format!("{} {}", if is_single { "Bit" } else { "Bits" }, bits.join(", "))
+        }));
         names
     }
 }
@@ -250,5 +293,12 @@ mod tests {
         assert_eq!(tunnel_bounds(Orientation::North, "hello world"), [(-5, 0), (5, 2)]);
 
         assert_eq!(tunnel_bounds(Orientation::East, "éééé"), tunnel_bounds(Orientation::East, "eeee"));
+    }
+
+    #[test]
+    fn splitter_port_names() {
+        let outputs = [Some(0), Some(0), Some(1), None, Some(0), Some(0), Some(0)];
+        let splitter = Splitter::new(7, outputs.into(), Orientation::East, Handedness::TopLeft);
+        assert_eq!(splitter.port_names(), ["All bits", "Bits 6:4, 1:0", "Bit 2"]);
     }
 }

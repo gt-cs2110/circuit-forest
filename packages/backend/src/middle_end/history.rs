@@ -696,7 +696,7 @@ mod tests {
                     1 => Constant::new(bitarr![0], orientation).into(),
                     2 => Gate::new(GateKind::And, 1, 2, orientation).into(),
                     3 => Probe::new(orientation).into(),
-                    4 => Splitter::new(2, orientation, Handedness::TopLeft).into(),
+                    4 => Splitter::new(2, vec![Some(0), Some(1)], orientation, Handedness::TopLeft).into(),
                     _ => Tunnel::new(orientation).into(),
                 };
                 let args = AddComponentArgs { inner, label: ["", "x", "y"][rng.random_range(0..3)], label_location: orientation, origin };
