@@ -36,6 +36,8 @@ export function typeName(props: ComponentProps) {
             return "NOT";
         case "TriState":
             return "Buffer";
+        case "BitExtender":
+            return "Bit Extender";
         default:
             return props.type;
     }

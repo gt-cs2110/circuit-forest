@@ -1,10 +1,13 @@
 <script lang="ts">
     import type {
         Alignment,
+        BitExtender,
         ComponentProps,
         ComponentView,
         Handedness,
+        Multiplier,
         Orientation,
+        Shifter,
     } from "circuitsim-wasm";
     import type { Snippet } from "svelte";
     import { isLabelInside, typeName } from "@/lib/display";
@@ -26,6 +29,22 @@
     const handednesses: { label: string; value: Handedness }[] = [
         { label: "Top/Left", value: "TopLeft" },
         { label: "Bottom/Right", value: "DownRight" },
+    ];
+    const signednesses: { label: string; value: Multiplier["signedness"] }[] = [
+        { label: "Unsigned", value: "Unsigned" },
+        { label: "Signed", value: "TwosComplement" },
+    ];
+    const shiftTypes: { label: string; value: Shifter["shift_type"] }[] = [
+        { label: "Logical Left", value: "LogicalLeft" },
+        { label: "Logical Right", value: "LogicalRight" },
+        { label: "Rotate Left", value: "RotateLeft" },
+        { label: "Rotate Right", value: "RotateRight" },
+        { label: "Arithmetic Right", value: "ArithmeticRight" },
+    ];
+    const extensionTypes: { label: string; value: BitExtender["ext_type"] }[] = [
+        { label: "Zero", value: "Zero" },
+        { label: "One", value: "One" },
+        { label: "Sign", value: "Sign" },
     ];
     const alignments: { label: string; value: Alignment }[] = [
         { label: "Left", value: "Left" },
@@ -54,12 +73,28 @@
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
     const selsize = $derived(common((p) => ("selsize" in p ? p.selsize : undefined)));
+    const signedness = $derived(common((p) => ("signedness" in p ? p.signedness : undefined)));
+    const shiftType = $derived(common((p) => ("shift_type" in p ? p.shift_type : undefined)));
+    const inBitsize = $derived(common((p) => ("in_bitsize" in p ? p.in_bitsize : undefined)));
+    const outBitsize = $derived(common((p) => ("out_bitsize" in p ? p.out_bitsize : undefined)));
+    const extensionType = $derived(common((p) => ("ext_type" in p ? p.ext_type : undefined)));
     const inputs = $derived(common((p) => ("n_inputs" in p ? p.n_inputs : undefined)));
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
     const alignment = $derived(common((p) => (p.type === "Text" ? p.alignment : undefined)));
     const hasProperties = $derived(
-        kind || bitsize || selsize || inputs || orientation || handedness || alignment,
+        kind ||
+            bitsize ||
+            signedness ||
+            shiftType ||
+            inBitsize ||
+            outBitsize ||
+            extensionType ||
+            selsize ||
+            inputs ||
+            orientation ||
+            handedness ||
+            alignment,
     );
 
     function getValue(props: ComponentProps, { ports }: ComponentView) {
@@ -189,6 +224,70 @@
                     min={1}
                     max={64}
                     oncommit={(value) => editor.updateSelectedProps((p) => withBitsize(p, value))}
+                />
+            {/if}
+            {#if signedness}
+                <Segmented
+                    label="Signedness"
+                    options={signednesses}
+                    value={signedness.value}
+                    onselect={(signedness) =>
+                        editor.updateSelectedProps((p) =>
+                            "signedness" in p ? { ...p, signedness } : p,
+                        )
+                    }
+                />
+            {/if}
+            {#if shiftType}
+                <Segmented
+                    label="Shift Type"
+                    options={shiftTypes}
+                    value={shiftType.value}
+                    columns={2}
+                    stacked
+                    onselect={(shift_type) =>
+                        editor.updateSelectedProps((p) =>
+                            "shift_type" in p ? { ...p, shift_type } : p,
+                        )
+                    }
+                />
+            {/if}
+            {#if inBitsize}
+                <NumberField
+                    label="Input Bitsize"
+                    value={inBitsize.value}
+                    min={1}
+                    max={64}
+                    oncommit={(in_bitsize) =>
+                        editor.updateSelectedProps((p) =>
+                            "in_bitsize" in p ? { ...p, in_bitsize } : p,
+                        )
+                    }
+                />
+            {/if}
+            {#if outBitsize}
+                <NumberField
+                    label="Output Bitsize"
+                    value={outBitsize.value}
+                    min={1}
+                    max={64}
+                    oncommit={(out_bitsize) =>
+                        editor.updateSelectedProps((p) =>
+                            "out_bitsize" in p ? { ...p, out_bitsize } : p,
+                        )
+                    }
+                />
+            {/if}
+            {#if extensionType}
+                <Segmented
+                    label="Extension"
+                    options={extensionTypes}
+                    value={extensionType.value}
+                    onselect={(ext_type) =>
+                        editor.updateSelectedProps((p) =>
+                            "ext_type" in p ? { ...p, ext_type } : p,
+                        )
+                    }
                 />
             {/if}
             {#if selsize}

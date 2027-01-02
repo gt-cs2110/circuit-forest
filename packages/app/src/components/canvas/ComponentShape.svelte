@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { Bounds, ComponentProps, Orientation } from "circuitsim-wasm";
+    import type { Bounds, ComponentProps, Handedness, Orientation } from "circuitsim-wasm";
     import { BUBBLE_SIZE, GRID_SIZE as G, LINE_HEIGHT } from "@/lib/consts";
     import { signalColor, typeName } from "@/lib/display";
     import { isHorizontal } from "@/lib/geometry";
@@ -54,6 +54,23 @@
         Xnor: { body: "xor", negated: true },
     } as const;
 
+    const operators = {
+        Adder: "M -5 0 h 10 M 0 -5 v 10",
+        Subtractor: "M -5 0 h 10",
+        Multiplier: "M -4 -4 l 8 8 M -4 4 l 8 -8",
+        Divider: "M -5 0 h 10 M 0 -5 v 2 M 0 3 v 2",
+        Negator: "M -7 0 h 5 M 1 -3 l 6 6 M 1 3 l 6 -6",
+    };
+    const shifts = {
+        LogicalLeft: "M 6 0 h -12 m 5 -5 l -5 5 l 5 5",
+        LogicalRight: "M -6 0 h 12 m -5 -5 l 5 5 l -5 5",
+        ArithmeticRight: "M -10 0 h 2 m 2 0 h 12 m -5 -5 l 5 5 l -5 5",
+        RotateLeft: "M -4 -7 h 10 v 10 h -12 m 5 -5 l -5 5 l 5 5",
+        RotateRight: "M 4 -7 h -10 v 10 h 12 m -5 -5 l 5 5 l -5 5",
+    };
+    const arrows = { North: "↑", East: "→", South: "↓", West: "←" };
+    const extensions = { Zero: "0", One: "1", Sign: "sign" };
+
     /** Pins with 1 bit are filled with the color of their value, like wires. */
     const pinColor = $derived(
         props.type === "Pin" && value.length === 1
@@ -74,6 +91,20 @@
             [main, cross - G],
             [0, cross],
         ]);
+    }
+
+    /** Where to mark a port on the given side, `offset` away from the top or left. */
+    function besidePort(side: Orientation, offset: number) {
+        const inset = 0.65 * G;
+        return isHorizontal(side)
+            ? { x: side === "West" ? inset : w - inset, y: offset }
+            : { x: offset, y: side === "North" ? inset : h - inset };
+    }
+
+    /** Where to mark the first input or output of a plexer. */
+    function firstPort(side: Orientation, handedness: Handedness) {
+        const length = isHorizontal(side) ? h : w;
+        return besidePort(side, handedness === "DownRight" ? G : length - G);
     }
 
     const alignments = {
@@ -118,6 +149,18 @@
     </text>
 {/snippet}
 
+{#snippet mark(content: string, { x, y }: { x: number; y: number })}
+    <text
+        {x}
+        {y}
+        text-anchor="middle"
+        stroke="none"
+        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
+    >
+        {content}
+    </text>
+{/snippet}
+
 <g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)" stroke-width="1.5">
     {#if props.type === "Gate"}
         {const { body, negated } = $derived(gates[props.kind])}
@@ -143,10 +186,52 @@
         <g transform={rotation(props.orientation, w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
+        {@render mark("0", firstPort(opposite[props.orientation], props.handedness))}
     {:else if props.type === "Demux" || props.type === "Decoder"}
         <g transform={rotation(opposite[props.orientation], w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
+        {@render mark("0", firstPort(props.orientation, props.handedness))}
+    {:else if
+        props.type === "Adder" ||
+        props.type === "Subtractor" ||
+        props.type === "Multiplier" ||
+        props.type === "Divider" ||
+        props.type === "Negator" ||
+        props.type === "Shifter"
+    }
+        <rect width={w} height={h} />
+        <path
+            d={props.type === "Shifter" ? shifts[props.shift_type] : operators[props.type]}
+            transform="translate({w / 2} {h / 2})"
+            stroke="var(--color-black)"
+            stroke-width="2"
+        />
+        {#if props.type === "Negator"}
+            <!-- Marks the output, since the ports look the same -->
+            <polygon
+                points="-4,-3 0,0 -4,3"
+                transform="{rotation(props.orientation, w, h)} translate({w - 4} {h / 2})"
+                fill="var(--color-component-stroke)"
+                stroke="none"
+            />
+        {/if}
+    {:else if props.type === "Comparator"}
+        <rect width={w} height={h} />
+        {#each ["<", "=", ">"] as symbol, i (symbol)}
+            {@render mark(symbol, besidePort(props.orientation, (i + 1) * G))}
+        {/each}
+    {:else if props.type === "BitExtender"}
+        {const sizes = $derived([props.in_bitsize, props.out_bitsize])}
+        <rect width={w} height={h} />
+        {@render mark(extensions[props.ext_type], { x: w / 2, y: 9 })}
+        {@render mark(
+            (props.orientation === "West" ? sizes.toReversed() : sizes).join(
+                arrows[props.orientation],
+            ),
+            { x: w / 2, y: h / 2 },
+        )}
+        {@render mark("extend", { x: w / 2, y: h - 9 })}
     {:else if props.type === "Tunnel"}
         <polygon points={tunnel.outline} />
         {@render text(label, tunnel.x, tunnel.y)}

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use circuitsim_engine::engine::state::ValueIssue;
 use circuitsim_engine::engine::{CircuitKey, FunctionPort, ValueKey};
-use circuitsim_engine::middle_end::func::PhysicalComponentKind;
+use circuitsim_engine::middle_end::func::{PhysicalComponent, PhysicalComponentKind};
 use circuitsim_engine::middle_end::serialize::{CircuitFile, SerdeError};
 use circuitsim_engine::middle_end::wire::Wire;
 use circuitsim_engine::middle_end::{MiddleCircuit, MiddleRepr, ReprEditErr};
@@ -182,10 +182,12 @@ impl Project {
 
         let components = circuit.get_components()
             .map(|(key, c)| {
+                let mut names = c.inner.port_names().into_iter();
                 let ports = c.ports.iter()
                     .enumerate()
                     .map(|(index, &position)| PortView {
                         position: position.into(),
+                        name: names.next(),
                         mesh: wire_set.find_key(position).map(Into::into),
                         bitsize: c.gate.map(|gate| state.get_port_value(FunctionPort { gate, index }).len()),
                     })

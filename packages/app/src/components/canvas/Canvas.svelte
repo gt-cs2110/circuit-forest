@@ -108,6 +108,7 @@
                 bounds: { min: add(bounds.min, spec.origin), max: add(bounds.max, spec.origin) },
                 ports: ports.map((p) => ({
                     position: add(p, spec.origin),
+                    name: undefined,
                     mesh: undefined,
                     bitsize: undefined,
                 })),
@@ -138,6 +139,16 @@
             return null;
         if ("port" in hovered) return hovered.port;
         return editor.viewport.wires.has(hovered.wire) ? null : round(toGrid(pointer));
+    });
+
+    /** The port under the pointer, or which a new wire would end at. */
+    const namedPort = $derived.by(() => {
+        const point = gesture?.type === "wire" ? gesture.end : hoverPoint;
+        // The value is shown in the same place
+        if (!point || (inspected && equal(inspected.position, point))) return null;
+        return editor.view.components
+            .flatMap((c) => c.ports)
+            .find((p) => p.name && equal(p.position, point));
     });
 
     const inspectedItem = $derived(inspected && findTarget(inspected.target));
@@ -586,6 +597,22 @@
     }}
 />
 
+{#snippet tooltip(testId: string, content: string, position: Point)}
+    {const x = $derived(offset.x + (position.x + 0.5) * cell)}
+    {const y = $derived(offset.y + (position.y + 0.5) * cell)}
+    {const gap = $derived((DOT_RADIUS + 2) * scale + 3)}
+    {const width = $derived(`(${content.length}ch + 1rem)`)}
+    <div
+        data-testid={testId}
+        class="pointer-events-none absolute border border-tooltip-border bg-tooltip-background py-0.5 text-center font-mono text-xs whitespace-nowrap text-tooltip-foreground"
+        style:width="calc{width}"
+        style:left="clamp(0.25rem, {x}px - {width} / 2, 100% - {width} - 0.25rem)"
+        style:bottom="clamp(0.25rem, 100% - {y - gap}px, 100% - 1.75rem)"
+    >
+        {content}
+    </div>
+{/snippet}
+
 {#snippet line({ start, end }: Segment, stroke: string, width: number)}
     <line
         x1={start.x * GRID_SIZE}
@@ -1007,18 +1034,9 @@
     {/if}
 
     {#if inspected && inspectedValue}
-        {const x = $derived(offset.x + (inspected.position.x + 0.5) * cell)}
-        {const y = $derived(offset.y + (inspected.position.y + 0.5) * cell)}
-        {const gap = $derived((DOT_RADIUS + 2) * scale + 3)}
-        {const width = $derived(`(${inspectedValue.length}ch + 1rem)`)}
-        <div
-            data-testid="inspected-value"
-            class="pointer-events-none absolute border border-tooltip-border bg-tooltip-background py-0.5 text-center font-mono text-xs text-tooltip-foreground"
-            style:width="calc{width}"
-            style:left="clamp(0.25rem, {x}px - {width} / 2, 100% - {width} - 0.25rem)"
-            style:bottom="clamp(0.25rem, 100% - {y - gap}px, 100% - 1.75rem)"
-        >
-            {inspectedValue}
-        </div>
+        {@render tooltip("inspected-value", inspectedValue, inspected.position)}
+    {/if}
+    {#if namedPort?.name}
+        {@render tooltip("port-name", namedPort.name, namedPort.position)}
     {/if}
 </div>

@@ -22,6 +22,7 @@ const fn stretch(v: bool) -> u64 {
 
 /// Shift type for [`BitArray::shift`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature="serde", derive(::serde::Serialize, ::serde::Deserialize))]
 pub enum ShiftType {
     /// Shift all bits left
     LogicalLeft,
