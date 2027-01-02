@@ -178,7 +178,7 @@
     </text>
 {/snippet}
 
-<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)" stroke-width="1.5">
+<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)">
     {#if props.type === "Gate"}
         {const { body, negated } = $derived(gates[props.kind])}
         <g transform={rotation(props.orientation, w, h)}>
