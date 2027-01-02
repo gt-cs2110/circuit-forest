@@ -73,9 +73,8 @@ fn parse_file(text: &str) -> Result<CircuitFile> {
     let file = CircuitFile::from_sim(text)?;
     // Placing these panics until their `init_bounds` is implemented.
     for component in file.circuits.iter().flat_map(|c| &c.components) {
-        match component.name {
-            PhysicalComponentKind::Subcircuit => return Err(Error::UnsupportedComponent("Subcircuit")),
-            _ => {}
+        if component.name == PhysicalComponentKind::Subcircuit {
+            return Err(Error::UnsupportedComponent("Subcircuit"))
         }
     }
     Ok(file)
