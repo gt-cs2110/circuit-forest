@@ -101,7 +101,7 @@
                     width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
                     height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
                 >
-                    <ComponentShape {props} {bounds} />
+                    <ComponentShape {props} {bounds} value="0" />
                     {#each ports as port, i (i)}
                         <circle
                             cx={(port.x - bounds.min.x) * GRID_SIZE}

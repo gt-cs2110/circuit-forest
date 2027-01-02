@@ -20,6 +20,7 @@
     --color-canvas-dots: var(--canvas-dots);
     --color-component-fill: var(--component-fill);
     --color-component-stroke: var(--component-stroke);
+    --color-constant-fill: var(--constant-fill);
     --color-port: var(--port);
 
     --color-primary: var(--primary);
@@ -34,6 +35,7 @@
     --color-error-foreground: var(--error-foreground);
 
     --color-wire-high: var(--wire-high);
+    --color-wire-high-foreground: var(--wire-high-foreground);
     --color-wire-low: var(--wire-low);
     --color-wire-floating: var(--wire-floating);
     --color-wire-error: var(--wire-error);
@@ -74,8 +76,10 @@
         --canvas-dots: var(--color-zinc-800);
         --component-fill: var(--color-white);
         --component-stroke: var(--color-zinc-600);
+        --constant-fill: var(--color-zinc-400);
 
         --wire-high: var(--color-green-500);
+        --wire-high-foreground: var(--color-white);
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-700);
         --wire-error: var(--color-red-500);
@@ -96,8 +100,10 @@
         --canvas-dots: var(--color-black);
         --component-fill: var(--color-white);
         --component-stroke: var(--color-black);
+        --constant-fill: var(--color-zinc-400);
 
         --wire-high: var(--color-green-500);
+        --wire-high-foreground: var(--color-black);
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-700);
         --wire-error: var(--color-red-500);
@@ -118,8 +124,10 @@
         --canvas-dots: var(--color-zinc-500);
         --component-fill: var(--color-zinc-200);
         --component-stroke: var(--color-zinc-500);
+        --constant-fill: var(--color-zinc-400);
 
         --wire-high: var(--color-green-400);
+        --wire-high-foreground: var(--color-black);
         --wire-low: var(--color-green-800);
         --wire-floating: var(--color-blue-600);
         --wire-error: var(--color-red-500);
@@ -140,8 +148,10 @@
         --canvas-dots: var(--color-zinc-200);
         --component-fill: var(--color-white);
         --component-stroke: var(--color-zinc-500);
+        --constant-fill: var(--color-zinc-400);
 
         --wire-high: var(--color-green-400);
+        --wire-high-foreground: var(--color-black);
         --wire-low: var(--color-green-700);
         --wire-floating: var(--color-blue-600);
         --wire-error: var(--color-red-500);
