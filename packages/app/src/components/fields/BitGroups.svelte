@@ -8,8 +8,8 @@
         oncommit,
     }: {
         bitsize: number;
-        value: Splitter["bit_outputs"];
-        oncommit: (value: Splitter["bit_outputs"]) => void;
+        value: Splitter["bitOutputs"];
+        oncommit: (value: Splitter["bitOutputs"]) => void;
     } = $props();
 
     const COLUMNS = 8;

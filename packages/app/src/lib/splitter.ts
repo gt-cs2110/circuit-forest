@@ -1,6 +1,6 @@
 import type { Splitter } from "circuitsim-wasm";
 
-type BitOutputs = Splitter["bit_outputs"];
+type BitOutputs = Splitter["bitOutputs"];
 
 /** Assigns bits to outputs so that every output has about the same number of bits. */
 export function splitEvenly(bitsize: number, outputs: number): BitOutputs {

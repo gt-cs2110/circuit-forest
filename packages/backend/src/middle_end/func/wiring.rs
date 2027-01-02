@@ -6,6 +6,7 @@ use crate::middle_end::func::{Handedness, Orientation, PhysicalComponent, Physic
 /// An input.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="serde", serde(rename_all="camelCase"))]
 #[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Pin {
     #[cfg_attr(feature="ts", tsify(type="number"))]
@@ -142,6 +143,7 @@ impl From<BitOutputs> for Vec<Option<u8>> {
 /// A splitter component.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="serde", serde(rename_all="camelCase"))]
 #[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Splitter {
     #[cfg_attr(feature="ts", tsify(type="number"))]

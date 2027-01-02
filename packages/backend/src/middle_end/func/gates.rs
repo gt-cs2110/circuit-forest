@@ -6,6 +6,7 @@ pub use func::GateKind;
 /// A gate component with a variable number of inputs.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature="serde", serde(rename_all="camelCase"))]
 #[cfg_attr(feature="ts", derive(tsify::Tsify))]
 pub struct Gate {
     #[cfg_attr(feature="ts", tsify(type="'And' | 'Or' | 'Xor' | 'Nand' | 'Nor' | 'Xnor'"))]

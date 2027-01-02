@@ -18,14 +18,14 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
     {
         category: "Wiring",
         items: [
-            { type: "Pin", is_input: true, bitsize, orientation },
-            { type: "Pin", is_input: false, bitsize, orientation: "West" },
+            { type: "Pin", isInput: true, bitsize, orientation },
+            { type: "Pin", isInput: false, bitsize, orientation: "West" },
             { type: "Constant", value: "0", orientation },
             { type: "Probe", orientation: "South" },
             {
                 type: "Splitter",
                 bitsize: 2,
-                bit_outputs: splitEvenly(2, 2),
+                bitOutputs: splitEvenly(2, 2),
                 orientation,
                 handedness: "TopLeft",
             },
@@ -38,7 +38,7 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
         category: "Gates",
         items: [
             ...gateKinds.map(
-                (kind) => ({ type: "Gate", kind, bitsize, n_inputs: 2, orientation }) as const,
+                (kind) => ({ type: "Gate", kind, bitsize, nInputs: 2, orientation }) as const,
             ),
             { type: "Not", bitsize, orientation },
             { type: "TriState", bitsize, orientation, handedness },
@@ -61,8 +61,8 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Divider", bitsize, signedness: "Unsigned", orientation },
             { type: "Negator", bitsize, orientation },
             { type: "Comparator", bitsize, signedness: "Unsigned", orientation },
-            { type: "Shifter", bitsize, shift_type: "LogicalLeft", orientation },
-            { type: "BitExtender", in_bitsize: 1, out_bitsize: 1, ext_type: "Zero", orientation },
+            { type: "Shifter", bitsize, shiftType: "LogicalLeft", orientation },
+            { type: "BitExtender", inBitsize: 1, outBitsize: 1, extType: "Zero", orientation },
         ],
     },
     {
@@ -80,9 +80,9 @@ export function withBitsize(props: ComponentProps, bitsize: number): ComponentPr
         return { ...props, value: props.value.padStart(bitsize, "0").slice(-bitsize) };
     }
     if (props.type === "Splitter") {
-        const outputs = countOutputs(props.bit_outputs);
-        const bit_outputs = splitEvenly(bitsize, outputs === props.bitsize ? bitsize : outputs);
-        return { ...props, bitsize, bit_outputs };
+        const outputs = countOutputs(props.bitOutputs);
+        const bitOutputs = splitEvenly(bitsize, outputs === props.bitsize ? bitsize : outputs);
+        return { ...props, bitsize, bitOutputs };
     }
     return "bitsize" in props ? { ...props, bitsize } : props;
 }

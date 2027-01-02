@@ -33,14 +33,14 @@
         { label: "Unsigned", value: "Unsigned" },
         { label: "Signed", value: "TwosComplement" },
     ];
-    const shiftTypes: { label: string; value: Shifter["shift_type"] }[] = [
+    const shiftTypes: { label: string; value: Shifter["shiftType"] }[] = [
         { label: "Logical Left", value: "LogicalLeft" },
         { label: "Logical Right", value: "LogicalRight" },
         { label: "Rotate Left", value: "RotateLeft" },
         { label: "Rotate Right", value: "RotateRight" },
         { label: "Arithmetic Right", value: "ArithmeticRight" },
     ];
-    const extensionTypes: { label: string; value: BitExtender["ext_type"] }[] = [
+    const extensionTypes: { label: string; value: BitExtender["extType"] }[] = [
         { label: "Zero", value: "Zero" },
         { label: "One", value: "One" },
         { label: "Sign", value: "Sign" },
@@ -73,18 +73,18 @@
     const bitsize = $derived(common(getBitsize));
     const selsize = $derived(common((p) => ("selsize" in p ? p.selsize : undefined)));
     const outputs = $derived(
-        common((p) => (p.type === "Splitter" ? countOutputs(p.bit_outputs) : undefined)),
+        common((p) => (p.type === "Splitter" ? countOutputs(p.bitOutputs) : undefined)),
     );
     const outputBits = $derived(
-        common((p) => (p.type === "Splitter" ? formatOutputs(p.bit_outputs) : undefined)),
+        common((p) => (p.type === "Splitter" ? formatOutputs(p.bitOutputs) : undefined)),
     );
     const minBitsize = $derived(Math.min(...specs.map((s) => getBitsize(s.props) ?? 64)));
     const signedness = $derived(common((p) => ("signedness" in p ? p.signedness : undefined)));
-    const shiftType = $derived(common((p) => ("shift_type" in p ? p.shift_type : undefined)));
-    const inBitsize = $derived(common((p) => ("in_bitsize" in p ? p.in_bitsize : undefined)));
-    const outBitsize = $derived(common((p) => ("out_bitsize" in p ? p.out_bitsize : undefined)));
-    const extensionType = $derived(common((p) => ("ext_type" in p ? p.ext_type : undefined)));
-    const inputs = $derived(common((p) => ("n_inputs" in p ? p.n_inputs : undefined)));
+    const shiftType = $derived(common((p) => ("shiftType" in p ? p.shiftType : undefined)));
+    const inBitsize = $derived(common((p) => ("inBitsize" in p ? p.inBitsize : undefined)));
+    const outBitsize = $derived(common((p) => ("outBitsize" in p ? p.outBitsize : undefined)));
+    const extensionType = $derived(common((p) => ("extType" in p ? p.extType : undefined)));
+    const inputs = $derived(common((p) => ("nInputs" in p ? p.nInputs : undefined)));
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
     const horizontal = $derived(
@@ -140,8 +140,8 @@
 
     function setOutputBits(input: string) {
         try {
-            const bit_outputs = parseOutputs(input, minBitsize);
-            editor.updateSelectedProps((p) => (p.type === "Splitter" ? { ...p, bit_outputs } : p));
+            const bitOutputs = parseOutputs(input, minBitsize);
+            editor.updateSelectedProps((p) => (p.type === "Splitter" ? { ...p, bitOutputs } : p));
         } catch (e) {
             editor.showError(e);
         }
@@ -274,9 +274,9 @@
                     value={shiftType.value}
                     columns={2}
                     stacked
-                    onselect={(shift_type) =>
+                    onselect={(shiftType) =>
                         editor.updateSelectedProps((p) =>
-                            "shift_type" in p ? { ...p, shift_type } : p,
+                            "shiftType" in p ? { ...p, shiftType } : p,
                         )
                     }
                 />
@@ -287,9 +287,9 @@
                     value={inBitsize.value}
                     min={1}
                     max={64}
-                    oncommit={(in_bitsize) =>
+                    oncommit={(inBitsize) =>
                         editor.updateSelectedProps((p) =>
-                            "in_bitsize" in p ? { ...p, in_bitsize } : p,
+                            "inBitsize" in p ? { ...p, inBitsize } : p,
                         )
                     }
                 />
@@ -300,9 +300,9 @@
                     value={outBitsize.value}
                     min={1}
                     max={64}
-                    oncommit={(out_bitsize) =>
+                    oncommit={(outBitsize) =>
                         editor.updateSelectedProps((p) =>
-                            "out_bitsize" in p ? { ...p, out_bitsize } : p,
+                            "outBitsize" in p ? { ...p, outBitsize } : p,
                         )
                     }
                 />
@@ -312,10 +312,8 @@
                     label="Extension"
                     options={extensionTypes}
                     value={extensionType.value}
-                    onselect={(ext_type) =>
-                        editor.updateSelectedProps((p) =>
-                            "ext_type" in p ? { ...p, ext_type } : p,
-                        )
+                    onselect={(extType) =>
+                        editor.updateSelectedProps((p) => ("extType" in p ? { ...p, extType } : p))
                     }
                 />
             {/if}
@@ -336,10 +334,8 @@
                     value={inputs.value}
                     min={2}
                     max={8}
-                    oncommit={(n_inputs) =>
-                        editor.updateSelectedProps((p) =>
-                            "n_inputs" in p ? { ...p, n_inputs } : p,
-                        )
+                    oncommit={(nInputs) =>
+                        editor.updateSelectedProps((p) => ("nInputs" in p ? { ...p, nInputs } : p))
                     }
                 />
             {/if}
@@ -391,7 +387,7 @@
                 oncommit={(outputs) =>
                     editor.updateSelectedProps((p) =>
                         p.type === "Splitter"
-                            ? { ...p, bit_outputs: splitEvenly(p.bitsize, outputs) }
+                            ? { ...p, bitOutputs: splitEvenly(p.bitsize, outputs) }
                             : p,
                     )
                 }
@@ -403,10 +399,10 @@
             }
                 <BitGroups
                     bitsize={bitsize.value}
-                    value={specs[0].props.bit_outputs}
-                    oncommit={(bit_outputs) =>
+                    value={specs[0].props.bitOutputs}
+                    oncommit={(bitOutputs) =>
                         editor.updateSelectedProps((p) =>
-                            p.type === "Splitter" ? { ...p, bit_outputs } : p,
+                            p.type === "Splitter" ? { ...p, bitOutputs } : p,
                         )
                     }
                 />

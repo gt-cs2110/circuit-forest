@@ -113,7 +113,7 @@
                     bitsize: undefined,
                 })),
                 input:
-                    props.type === "Pin" && props.is_input ? "0".repeat(props.bitsize) : undefined,
+                    props.type === "Pin" && props.isInput ? "0".repeat(props.bitsize) : undefined,
             };
         }) ?? [],
     );

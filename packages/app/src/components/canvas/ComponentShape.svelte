@@ -228,7 +228,7 @@
     }
         <rect width={w} height={h} />
         <path
-            d={props.type === "Shifter" ? shifts[props.shift_type] : operators[props.type]}
+            d={props.type === "Shifter" ? shifts[props.shiftType] : operators[props.type]}
             transform="translate({w / 2} {h / 2})"
             stroke="var(--color-black)"
             stroke-width="2"
@@ -248,9 +248,9 @@
             {@render mark(symbol, besidePort(props.orientation, (i + 1) * G))}
         {/each}
     {:else if props.type === "BitExtender"}
-        {const sizes = $derived([props.in_bitsize, props.out_bitsize])}
+        {const sizes = $derived([props.inBitsize, props.outBitsize])}
         <rect width={w} height={h} />
-        {@render mark(extensions[props.ext_type], { x: w / 2, y: 9 })}
+        {@render mark(extensions[props.extType], { x: w / 2, y: 9 })}
         {@render mark(
             (props.orientation === "West" ? sizes.toReversed() : sizes).join(
                 arrows[props.orientation],
@@ -277,7 +277,7 @@
         <rect
             width={w}
             height={h}
-            rx={props.is_input ? 0 : G}
+            rx={props.isInput ? 0 : G}
             fill={pinColor}
             stroke={pinColor && `color-mix(in oklab, ${pinColor}, black 35%)`}
         />

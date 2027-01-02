@@ -31,7 +31,7 @@ export function typeName(props: ComponentProps) {
         case "Gate":
             return props.kind.toUpperCase();
         case "Pin":
-            return props.is_input ? "Input" : "Output";
+            return props.isInput ? "Input" : "Output";
         case "Not":
             return "NOT";
         case "TriState":

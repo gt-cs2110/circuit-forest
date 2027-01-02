@@ -441,7 +441,7 @@ class Editor {
         const placing = this.placing.components[0].props;
         if (props.type === "Gate" && placing.type === "Gate") return props.kind === placing.kind;
         if (props.type === "Pin" && placing.type === "Pin") {
-            return props.is_input === placing.is_input;
+            return props.isInput === placing.isInput;
         }
         return props.type === placing.type;
     }
