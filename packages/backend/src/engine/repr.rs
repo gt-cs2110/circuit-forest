@@ -144,7 +144,7 @@ impl Circuit<'_> {
     /// Create a function node with the passed component function.
     pub fn add_function_node<F: Into<ComponentFn>>(&mut self, f: F) -> Result<FunctionKey, CircuitEditErr> {
         let key = graph::add_function(&mut self.forest.graphs, self.key, f.into())?;
-        circ!(self.states).init_func(key, &circ!(self.graphs).functions[key].func, &self.forest.graphs);
+        circ!(self.states).init_func(key, &circ!(self.graphs).functions[key], &self.forest.graphs);
         Ok(key)
     }
 

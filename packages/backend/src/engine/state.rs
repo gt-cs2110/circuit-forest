@@ -12,8 +12,9 @@ use slotmap::{SecondaryMap, SparseSecondaryMap};
 use slotmap::secondary::Entry;
 
 use crate::bitarray::{bitarr, BitArray, BitState};
+use crate::engine::graph::FunctionNode;
 use crate::engine::{CircuitGraph, CircuitGraphMap, CircuitKey, FunctionKey, FunctionPort, ValueKey};
-use crate::engine::func::{Component, ComponentFn, PortUpdate, RunContext};
+use crate::engine::func::{Component, PortUpdate, RunContext};
 
 /// Issues which can occur to a value node.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, strum::Display)]
@@ -50,9 +51,9 @@ impl CircuitState {
         }
     }
     /// Initializes a function node's state in this CircuitState.
-    pub(crate) fn init_func(&mut self, key: FunctionKey, func: &ComponentFn, graphs: &CircuitGraphMap) {
+    pub(crate) fn init_func(&mut self, key: FunctionKey, node: &FunctionNode, graphs: &CircuitGraphMap) {
         if let Some(Entry::Vacant(e)) = self.functions.entry(key) {
-            e.insert(FunctionState::new(func, graphs));
+            e.insert(FunctionState::new(node, graphs));
         }
     }
 
@@ -65,7 +66,7 @@ impl CircuitState {
             state.init_value(k);
         }
         for (k, f) in graph.functions.iter() {
-            state.init_func(k, &f.func, graphs);
+            state.init_func(k, f, graphs);
         }
 
         // All values need to be recomputed.
@@ -464,13 +465,13 @@ pub struct FunctionState {
 }
 impl FunctionState {
     /// Creates a new initial function state for the specified `func`.
-    pub fn new(func: &ComponentFn, graphs: &CircuitGraphMap) -> Self {
-        let mut ports: Vec<_> = func.ports(graphs).into_iter()
+    pub fn new(node: &FunctionNode, graphs: &CircuitGraphMap) -> Self {
+        let mut ports: Vec<_> = node.port_props.iter()
             .map(|props| bitarr![Z; props.bitsize])
             .collect();
         
-        func.initialize_port_state(&mut ports);
-        let inner = func.initialize_inner_state(graphs);
+        node.func.initialize_port_state(&mut ports);
+        let inner = node.func.initialize_inner_state(graphs);
         Self { ports, inner }
     }
     
