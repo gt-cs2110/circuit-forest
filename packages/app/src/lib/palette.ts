@@ -50,7 +50,7 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Multiplier", bitsize, signedness: "Unsigned", orientation },
             { type: "Divider", bitsize, signedness: "Unsigned", orientation },
             { type: "Negator", bitsize, orientation },
-            { type: "Comparator", bitsize, signedness: "TwosComplement", orientation },
+            { type: "Comparator", bitsize, signedness: "Unsigned", orientation },
             { type: "Shifter", bitsize, shift_type: "LogicalLeft", orientation },
             { type: "BitExtender", in_bitsize: 1, out_bitsize: 1, ext_type: "Zero", orientation },
         ],
