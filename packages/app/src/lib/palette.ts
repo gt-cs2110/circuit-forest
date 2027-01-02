@@ -47,6 +47,8 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
         items: [
             { type: "Adder", bitsize, orientation },
             { type: "Subtractor", bitsize, orientation },
+            { type: "Multiplier", bitsize, signedness: "Unsigned", orientation },
+            { type: "Divider", bitsize, signedness: "Unsigned", orientation },
         ],
     },
     {

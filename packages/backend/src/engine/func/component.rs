@@ -161,6 +161,6 @@ component_enum! {
         // Misc
         Subcircuit,
         // Arithmetic
-        Adder, Subtractor,
+        Adder, Subtractor, Multiplier, Divider,
     }
 }

@@ -54,6 +54,13 @@
         Xnor: { body: "xor", negated: true },
     } as const;
 
+    const operators = {
+        Adder: "M -5 0 h 10 M 0 -5 v 10",
+        Subtractor: "M -5 0 h 10",
+        Multiplier: "M -4 -4 l 8 8 M -4 4 l 8 -8",
+        Divider: "M -5 0 h 10 M 0 -5 v 2 M 0 3 v 2",
+    };
+
     const points = (list: [number, number][]) => list.map(([x, y]) => `${x},${y}`).join(" ");
 
     function trapezoid(orientation: Orientation) {
@@ -137,12 +144,16 @@
         <g transform={rotation(opposite[props.orientation], w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
-    {:else if props.type === "Adder" || props.type === "Subtractor"}
+    {:else if
+        props.type === "Adder" ||
+        props.type === "Subtractor" ||
+        props.type === "Multiplier" ||
+        props.type === "Divider"
+    }
         <rect width={w} height={h} />
         <path
-            d="M {1.5 * G} {2 * G} h {G} {props.type === 'Adder'
-                ? `m ${-G / 2} ${-G / 2} v ${G}`
-                : ''}"
+            d={operators[props.type]}
+            transform="translate({w / 2} {h / 2})"
             stroke="var(--color-black)"
             stroke-width="2"
         />

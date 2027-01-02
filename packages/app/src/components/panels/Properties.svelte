@@ -4,6 +4,7 @@
         ComponentProps,
         ComponentView,
         Handedness,
+        Multiplier,
         Orientation,
     } from "circuitsim-wasm";
     import type { Snippet } from "svelte";
@@ -26,6 +27,10 @@
     const handednesses: { label: string; value: Handedness }[] = [
         { label: "Top/Left", value: "TopLeft" },
         { label: "Bottom/Right", value: "DownRight" },
+    ];
+    const signednesses: { label: string; value: Multiplier["signedness"] }[] = [
+        { label: "Unsigned", value: "Unsigned" },
+        { label: "Signed", value: "TwosComplement" },
     ];
     const alignments: { label: string; value: Alignment }[] = [
         { label: "Left", value: "Left" },
@@ -54,12 +59,20 @@
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
     const selsize = $derived(common((p) => ("selsize" in p ? p.selsize : undefined)));
+    const signedness = $derived(common((p) => ("signedness" in p ? p.signedness : undefined)));
     const inputs = $derived(common((p) => ("n_inputs" in p ? p.n_inputs : undefined)));
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
     const alignment = $derived(common((p) => (p.type === "Text" ? p.alignment : undefined)));
     const hasProperties = $derived(
-        kind || bitsize || selsize || inputs || orientation || handedness || alignment,
+        kind ||
+            bitsize ||
+            signedness ||
+            selsize ||
+            inputs ||
+            orientation ||
+            handedness ||
+            alignment,
     );
 
     function getValue(props: ComponentProps, { ports }: ComponentView) {
@@ -189,6 +202,18 @@
                     min={1}
                     max={64}
                     oncommit={(value) => editor.updateSelectedProps((p) => withBitsize(p, value))}
+                />
+            {/if}
+            {#if signedness}
+                <Segmented
+                    label="Signedness"
+                    options={signednesses}
+                    value={signedness.value}
+                    onselect={(signedness) =>
+                        editor.updateSelectedProps((p) =>
+                            "signedness" in p ? { ...p, signedness } : p,
+                        )
+                    }
                 />
             {/if}
             {#if selsize}

@@ -108,6 +108,8 @@ pub enum ComponentProps {
     TriState(func::TriState),
     Adder(func::Adder),
     Subtractor(func::Subtractor),
+    Multiplier(func::Multiplier),
+    Divider(func::Divider),
     Text(func::Text),
     Subcircuit { circuit: CircuitId },
 }
@@ -131,6 +133,8 @@ impl TryFrom<&ComponentProps> for PhysicalComponentEnum {
             ComponentProps::TriState(c) => c.into(),
             ComponentProps::Adder(c) => c.into(),
             ComponentProps::Subtractor(c) => c.into(),
+            ComponentProps::Multiplier(c) => c.into(),
+            ComponentProps::Divider(c) => c.into(),
             ComponentProps::Text(c) => c.into(),
             ComponentProps::Subcircuit { ref circuit } => func::Subcircuit::new(circuit.try_into()?).into(),
         })
@@ -154,6 +158,8 @@ impl From<PhysicalComponentEnum> for ComponentProps {
             PhysicalComponentEnum::TriState(c) => Self::TriState(c),
             PhysicalComponentEnum::Adder(c) => Self::Adder(c),
             PhysicalComponentEnum::Subtractor(c) => Self::Subtractor(c),
+            PhysicalComponentEnum::Multiplier(c) => Self::Multiplier(c),
+            PhysicalComponentEnum::Divider(c) => Self::Divider(c),
             PhysicalComponentEnum::Text(c) => Self::Text(c),
             PhysicalComponentEnum::Subcircuit(c) => Self::Subcircuit { circuit: c.key().into() },
         }
