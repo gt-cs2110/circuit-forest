@@ -351,11 +351,17 @@
                 if (equal(end, gesture.end)) break;
                 // WebKit doesn't always send pointerover events while the pointer is captured
                 hovered = null;
-                const { start } = gesture;
-                const wasStraight = gesture.end.x === start.x || gesture.end.y === start.y;
-                const horizontalFirst = wasStraight
-                    ? Math.abs(end.x - start.x) >= Math.abs(end.y - start.y)
-                    : gesture.horizontalFirst;
+                const before = sub(gesture.end, gesture.start);
+                const after = sub(end, gesture.start);
+                // Whether the pointer left or crossed the line straight through the start
+                const fromVertical = before.x * after.x <= 0;
+                const fromHorizontal = before.y * after.y <= 0;
+                let { horizontalFirst } = gesture;
+                if (fromVertical && fromHorizontal) {
+                    horizontalFirst = Math.abs(after.x) >= Math.abs(after.y);
+                } else if (fromVertical || fromHorizontal) {
+                    horizontalFirst = fromHorizontal;
+                }
                 gesture = { ...gesture, end, horizontalFirst };
                 break;
             }
