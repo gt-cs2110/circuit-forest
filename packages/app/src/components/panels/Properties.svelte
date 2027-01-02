@@ -12,6 +12,7 @@
     import type { Snippet } from "svelte";
     import { isLabelInside, typeName } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
+    import { isHorizontal } from "@/lib/geometry";
     import { gateKinds, getBitsize, withBitsize } from "@/lib/palette";
     import { settings } from "@/lib/settings.svelte";
     import Checkbox from "../fields/Checkbox.svelte";
@@ -25,10 +26,6 @@
         { label: "E", name: "East", value: "East" },
         { label: "S", name: "South", value: "South" },
         { label: "W", name: "West", value: "West" },
-    ];
-    const handednesses: { label: string; value: Handedness }[] = [
-        { label: "Top/Left", value: "TopLeft" },
-        { label: "Bottom/Right", value: "DownRight" },
     ];
     const signednesses: { label: string; value: Multiplier["signedness"] }[] = [
         { label: "Unsigned", value: "Unsigned" },
@@ -81,6 +78,21 @@
     const inputs = $derived(common((p) => ("n_inputs" in p ? p.n_inputs : undefined)));
     const orientation = $derived(common((p) => ("orientation" in p ? p.orientation : undefined)));
     const handedness = $derived(common((p) => ("handedness" in p ? p.handedness : undefined)));
+    const horizontal = $derived(
+        common((p) => ("orientation" in p ? isHorizontal(p.orientation) : undefined)),
+    );
+    const handednesses = $derived.by((): { label: string; name?: string; value: Handedness }[] => {
+        if (horizontal?.value === undefined) {
+            return [
+                { label: "T/L", name: "Top/Left", value: "TopLeft" },
+                { label: "B/R", name: "Bottom/Right", value: "DownRight" },
+            ];
+        }
+        return [
+            { label: horizontal.value ? "Top" : "Left", value: "TopLeft" },
+            { label: horizontal.value ? "Bottom" : "Right", value: "DownRight" },
+        ];
+    });
     const alignment = $derived(common((p) => (p.type === "Text" ? p.alignment : undefined)));
     const hasProperties = $derived(
         kind ||
