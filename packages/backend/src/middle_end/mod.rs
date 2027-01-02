@@ -7,13 +7,13 @@
 
 use std::collections::HashSet;
 
-use slotmap::{SecondaryMap, SlotMap, new_key_type};
+use slotmap::{SecondaryMap, SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
-use crate::bitarray::{BitArray, BitState};
+use crate::bitarray::{BitArray, BitState, MismatchedBitsizes};
 use crate::engine::debug::DebugMap;
 use crate::engine::graph::check_subcircuit_loop;
-use crate::engine::{Circuit, CircuitEditErr, CircuitForest, CircuitGraph, CircuitKey, CircuitState, FunctionKey, FunctionPort, ValueKey};
+use crate::engine::{Circuit, CircuitEditErr, CircuitForest, CircuitGraph, CircuitKey, CircuitState, ComponentFn, FunctionKey, FunctionPort, ValueKey};
 use crate::middle_end::func::{ComponentBounds, Orientation, PhysicalComponent, PhysicalComponentEnum, PhysicalInitContext, RelativeComponentBounds, coord_add};
 use crate::middle_end::string_interner::StringInterner;
 use crate::middle_end::wire::{ValueFinalizer, Wire, WireSet};
@@ -67,6 +67,8 @@ impl std::fmt::Debug for MiddleRepr {
 struct CircuitArea {
     name: String,
     components: ComponentMap,
+    /// The values input pins are set to.
+    inputs: SparseSecondaryMap<ComponentKey, BitArray>,
     wires: WireSet,
     tunnel_interner: StringInterner,
     /// Changes since the last commit.
@@ -178,6 +180,14 @@ pub enum ReprEditErr {
     /// An error occurred in editing the engine circuit.
     #[error(transparent)]
     CircuitEditErr(#[from] CircuitEditErr),
+
+    /// Component being specified isn't an input pin (so its value cannot be set).
+    #[error("component is not an input")]
+    NotAnInput,
+
+    /// Value being set doesn't have the same bitsize as the input.
+    #[error(transparent)]
+    MismatchedBitsizes(#[from] MismatchedBitsizes),
 }
 
 /// A mutable view of a middle-end circuit,
@@ -412,6 +422,16 @@ impl MiddleCircuit<'_> {
                     "Expected port addition to be successful"
                 );
             }
+        }
+
+        if let Some(current) = self.get_input(key) {
+            let value = circ!(self.physical).inputs.get(key)
+                .copied()
+                .unwrap_or_default()
+                .resize(current.len(), BitState::Low);
+            let gate = circ!(self.physical).components[key].gate.expect("input should have a gate");
+            circ!(self.engine).set_input(gate, value)
+                .expect("value should have the same bitsize as the input");
         }
     }
 
@@ -651,6 +671,27 @@ impl MiddleCircuit<'_> {
         Ok(())
     }
     
+    /// Gets the value an input pin is set to, or None if the component isn't an input pin.
+    pub fn get_input(&self, key: ComponentKey) -> Option<BitArray> {
+        let gate = self.get_component(key).ok()?.gate?;
+        let func = &self.repr.engine.graph(self.key).functions[gate].func;
+        matches!(func, ComponentFn::Input(_))
+            .then(|| self.get_circuit_state().get_port_value(FunctionPort { gate, index: 0 }))
+    }
+
+    /// Sets the value of an input pin. This is not considered an edit, so it can't be undone.
+    pub fn set_input(&mut self, key: ComponentKey, value: BitArray) -> Result<(), ReprEditErr> {
+        let gate = self.get_component(key)?.gate;
+        match gate {
+            Some(gate) if self.get_input(key).is_some() => {
+                circ!(self.engine).set_input(gate, value)?;
+                circ!(self.physical).inputs.insert(key, value);
+                Ok(())
+            },
+            _ => Err(ReprEditErr::NotAnInput),
+        }
+    }
+
     /// Updates the engine.
     pub fn propagate(&mut self) {
         circ!(self.engine).propagate();
@@ -897,6 +938,36 @@ mod tests {
 
         circuit.batch_construct_and_overwrite([(selector, constant(bitarr![0], 0))], []).unwrap();
         assert_eq!(driven_values(&mut circuit), [None; 3], "floating output should not drive a value");
+    }
+
+    #[test]
+    fn middle_repr_inputs() {
+        let pin = |bitsize, is_input| {
+            AddComponentArgs::unlabeled(Pin::new(bitsize, is_input, Orientation::East), (10, 10))
+        };
+
+        let mut repr = MiddleRepr::new();
+        let circuit_key = repr.add_circuit("Debug");
+        let mut circuit = repr.circuit(circuit_key);
+
+        let key = circuit.add_component(pin(2, true)).unwrap();
+        assert_eq!(circuit.get_input(key), Some(bitarr![0, 0]));
+        circuit.set_input(key, bitarr![1, 0]).unwrap();
+        assert!(matches!(circuit.set_input(key, bitarr![1]), Err(ReprEditErr::MismatchedBitsizes(_))));
+
+        circuit.propagate();
+        let node = circuit.get_wire_set().find_key((10, 10)).unwrap();
+        assert_eq!(circuit.get_circuit_state().get_node_value(node), bitarr![1, 0]);
+
+        // Edits should keep the value:
+        circuit.batch_move(&[key], &[], (1, 1)).unwrap();
+        assert_eq!(circuit.get_input(key), Some(bitarr![1, 0]));
+        circuit.batch_construct_and_overwrite([(key, pin(3, true))], []).unwrap();
+        assert_eq!(circuit.get_input(key), Some(bitarr![0, 1, 0]));
+
+        circuit.batch_construct_and_overwrite([(key, pin(3, false))], []).unwrap();
+        assert_eq!(circuit.get_input(key), None);
+        assert!(matches!(circuit.set_input(key, bitarr![0, 0, 0]), Err(ReprEditErr::NotAnInput)));
     }
 
     fn tunnel(label: &str, origin: Coord) -> AddComponentArgs<'_> {
