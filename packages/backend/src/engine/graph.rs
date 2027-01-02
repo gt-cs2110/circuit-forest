@@ -88,6 +88,7 @@ impl FunctionNode {
     }
 }
 
+type SubcircuitRefSet = SparseSecondaryMap<FunctionKey, ()>;
 /// A circuit structure.
 pub struct CircuitGraph {
     /// All value nodes of the circuit.
@@ -99,15 +100,15 @@ pub struct CircuitGraph {
     /// A map which indicates how many times a subcircuit is referenced in this graph.
     /// 
     /// Note that a circuit should not be deleted unless they have no references.
-    subcircuit_refs: SparseSecondaryMap<CircuitKey, usize>
+    subcircuit_ref_map: SparseSecondaryMap<CircuitKey, SubcircuitRefSet>
 }
 
 /// Checks that adding circuit `sub` to circuit `key` wouldn't result in a reference loop.
 pub(crate) fn check_subcircuit_loop(gmap: &CircuitGraphMap, key: CircuitKey, sub: CircuitKey) -> Result<(), CircuitEditErr> {
     // To allow circuit A to ref circuit B, B mustn't ref A.
     let sub_refs_super = bfs_reach(sub, |&n| {
-        gmap[n].subcircuit_refs.iter()
-            .filter(|&(_, &n)| n > 0)
+        gmap[n].subcircuit_ref_map.iter()
+            .filter(|&(_, s)| !s.is_empty())
             .map(|(k, _)| k)
     })
     .any(|n| n == key);
@@ -141,7 +142,7 @@ pub(crate) fn add_function(gmap: &mut CircuitGraphMap, key: CircuitKey, c: Compo
         check_subcircuit_loop(gmap, key, sub.key())?;
 
         // Keep track of new subcircuit reference.
-        *gmap[key].subcircuit_ref_count(sub.key()) += 1;
+        gmap[key].subcircuit_refs(sub.key()).insert(f, ());
     }
     Ok(f)
 }
@@ -177,7 +178,7 @@ impl CircuitGraph {
             let node = self.functions.remove(gate).unwrap();
 
             if let ComponentFn::Subcircuit(c) = node.func {
-                *self.subcircuit_ref_count(c.key()) -= 1;
+                self.subcircuit_refs(c.key()).remove(gate);
             }
             true
         } else {
@@ -350,8 +351,8 @@ impl CircuitGraph {
         (io, index)
     }
 
-    fn subcircuit_ref_count(&mut self, circuit: CircuitKey) -> &mut usize {
-        self.subcircuit_refs.entry(circuit)
+    fn subcircuit_refs(&mut self, circuit: CircuitKey) -> &mut SubcircuitRefSet {
+        self.subcircuit_ref_map.entry(circuit)
             .expect("circuit to still exist")
             .or_default()
 
@@ -359,7 +360,7 @@ impl CircuitGraph {
 
     /// Checks whether the given circuit uses the specified subcircuit.
     pub(crate) fn uses_subcircuit(&self, circuit: CircuitKey) -> bool {
-        self.subcircuit_refs.get(circuit).is_some_and(|&n| n > 0)
+        self.subcircuit_ref_map.get(circuit).is_some_and(|s| !s.is_empty())
     }
 }
 
@@ -369,7 +370,7 @@ impl Default for CircuitGraph {
             values: Default::default(),
             functions: Default::default(),
             order_index: NonZero::new(1).unwrap(),
-            subcircuit_refs: Default::default()
+            subcircuit_ref_map: Default::default()
         }
     }
 }
@@ -528,6 +529,9 @@ mod tests {
         assert_eq!(graph.functions[func2].links[0], Some(value2));
     }
 
+    fn set<K: slotmap::Key>(f: impl IntoIterator<Item = K>) -> SparseSecondaryMap<K, ()> {
+        f.into_iter().map(|k| (k, ())).collect()
+    }
     #[test]
     fn test_subcircuit_ref() {
         let mut graphs = CircuitGraphMap::default();
@@ -538,15 +542,15 @@ mod tests {
         let sc = ComponentFn::Subcircuit(Subcircuit::new(g0));
 
         let f0 = add_function(&mut graphs, g1, sc).unwrap();
-        assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
+        assert_eq!(graphs[g1].subcircuit_ref_map[g0], set([f0]));
         
         let f1 = add_function(&mut graphs, g1, sc).unwrap();
-        assert_eq!(graphs[g1].subcircuit_refs[g0], 2);
+        assert_eq!(graphs[g1].subcircuit_ref_map[g0], set([f0, f1]));
         
         graphs[g1].remove_function(f0);
-        assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
+        assert_eq!(graphs[g1].subcircuit_ref_map[g0], set([f1]));
         graphs[g1].remove_function(f1);
-        assert!(graphs[g1].subcircuit_refs.get(g0).is_none_or(|&n| n == 0));
+        assert!(graphs[g1].subcircuit_ref_map.get(g0).is_none_or(|s| s == &set([])));
     }
 
     #[test]
@@ -562,8 +566,8 @@ mod tests {
         // Add subcircuit g0 to g0, reject:
         assert_eq!(add_function(&mut graphs, g0, sc0), Err(CircuitEditErr::SubcircuitLoop));
         
-        add_function(&mut graphs, g1, sc0).unwrap();
-        assert_eq!(graphs[g1].subcircuit_refs[g0], 1);
+        let f = add_function(&mut graphs, g1, sc0).unwrap();
+        assert_eq!(graphs[g1].subcircuit_ref_map[g0], set([f]));
         
         // Add subcircuit g1 in g0, when g0 in g1 already exists, reject:
         assert_eq!(add_function(&mut graphs, g0, sc1), Err(CircuitEditErr::SubcircuitLoop));
