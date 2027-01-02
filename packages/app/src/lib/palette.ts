@@ -80,7 +80,8 @@ export function withBitsize(props: ComponentProps, bitsize: number): ComponentPr
         return { ...props, value: props.value.padStart(bitsize, "0").slice(-bitsize) };
     }
     if (props.type === "Splitter") {
-        const bit_outputs = splitEvenly(bitsize, countOutputs(props.bit_outputs));
+        const outputs = countOutputs(props.bit_outputs);
+        const bit_outputs = splitEvenly(bitsize, outputs === props.bitsize ? bitsize : outputs);
         return { ...props, bitsize, bit_outputs };
     }
     return "bitsize" in props ? { ...props, bitsize } : props;
