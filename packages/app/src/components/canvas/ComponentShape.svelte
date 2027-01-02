@@ -1,5 +1,5 @@
 <script lang="ts">
-    import type { Bounds, ComponentProps, Orientation } from "circuitsim-wasm";
+    import type { Bounds, ComponentProps, Handedness, Orientation } from "circuitsim-wasm";
     import { BUBBLE_SIZE, GRID_SIZE as G, LINE_HEIGHT } from "@/lib/consts";
     import { typeName } from "@/lib/display";
     import { isHorizontal } from "@/lib/geometry";
@@ -73,6 +73,15 @@
         ]);
     }
 
+    /** Where to mark the first input or output of a plexer, next to its port. */
+    function firstPort(side: Orientation, handedness: Handedness) {
+        const inset = 0.65 * G;
+        const startsFirst = handedness === "DownRight";
+        return isHorizontal(side)
+            ? { x: side === "West" ? inset : w - inset, y: startsFirst ? G : h - G }
+            : { x: startsFirst ? G : w - G, y: side === "North" ? inset : h - inset };
+    }
+
     const alignments = {
         Left: { x: 0, anchor: "start" },
         Center: { x: 0.5, anchor: "middle" },
@@ -115,6 +124,18 @@
     </text>
 {/snippet}
 
+{#snippet zero({ x, y }: { x: number; y: number })}
+    <text
+        {x}
+        {y}
+        text-anchor="middle"
+        stroke="none"
+        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
+    >
+        0
+    </text>
+{/snippet}
+
 <g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)">
     {#if props.type === "Gate"}
         {const { body, negated } = $derived(gates[props.kind])}
@@ -140,10 +161,12 @@
         <g transform={rotation(props.orientation, w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
+        {@render zero(firstPort(opposite[props.orientation], props.handedness))}
     {:else if props.type === "Demux" || props.type === "Decoder"}
         <g transform={rotation(opposite[props.orientation], w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
+        {@render zero(firstPort(props.orientation, props.handedness))}
     {:else if
         props.type === "Adder" ||
         props.type === "Subtractor" ||
