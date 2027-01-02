@@ -18,6 +18,9 @@ export function signalColor({ value, issue }: Signal) {
     if (issue === "MismatchedBitsizes") return "var(--color-wire-mismatch)";
     if (issue) return "var(--color-wire-error)";
     if (value.includes("X")) return "var(--color-wire-error)";
+    if (value.length > 1) {
+        return /^Z+$/.test(value) ? "var(--color-wire-multi-floating)" : "var(--color-wire-multi)";
+    }
     if (value.includes("1")) return "var(--color-wire-high)";
     if (value.includes("0")) return "var(--color-wire-low)";
     return "var(--color-wire-floating)";
@@ -27,6 +30,8 @@ export function typeName(props: ComponentProps) {
     switch (props.type) {
         case "Gate":
             return props.kind.toUpperCase();
+        case "Pin":
+            return props.is_input ? "Input" : "Output";
         case "Not":
             return "NOT";
         case "TriState":
@@ -82,8 +87,8 @@ export function issueLabels({ components }: CircuitView, meshes: Meshes) {
 }
 
 /** The bits of a component which can be toggled on the canvas. */
-export function toggleableBits({ spec: { props } }: ComponentView) {
-    return props.type === "Constant" ? props.value : "";
+export function toggleableBits({ spec: { props }, input = "" }: ComponentView) {
+    return props.type === "Constant" ? props.value : input;
 }
 
 /** Where each bit of a value is displayed in a component, in grid units. */

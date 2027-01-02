@@ -82,6 +82,8 @@ class Editor {
 
     /** The components and wires being placed, either from the palette or by pasting. */
     placing = $state.raw<NewItems | null>(null);
+    /** Whether what's being placed is being dragged, so it's placed when the pointer is released. */
+    dragging = false;
     defaultBitsize = $state(1);
     zoomLevel = $state(0);
     canvasSize = $state.deep({ width: 0, height: 0 });
@@ -376,7 +378,7 @@ class Editor {
         }));
         return this.#edit(() => this.#project.updateComponents(this.circuit.id, updates));
     }
-    /** Flips a bit of a constant. */
+    /** Flips a bit of a constant or input pin. */
     toggleBit(id: ComponentId, bit: number) {
         const component = this.view.components.find((c) => c.id === id);
         if (!component) return;
@@ -389,6 +391,10 @@ class Editor {
             this.#edit(() =>
                 this.#project.updateComponents(this.circuit.id, [{ id, spec: { ...spec, props } }]),
             );
+        } else {
+            // Input values aren't saved
+            this.#project.setInput(this.circuit.id, id, value);
+            this.show(this.circuit.id);
         }
     }
     updateSelectedProps(update: (props: ComponentProps) => ComponentProps) {
@@ -434,6 +440,9 @@ class Editor {
         if (this.placing?.components.length !== 1 || this.placing.wires.length > 0) return false;
         const placing = this.placing.components[0].props;
         if (props.type === "Gate" && placing.type === "Gate") return props.kind === placing.kind;
+        if (props.type === "Pin" && placing.type === "Pin") {
+            return props.is_input === placing.is_input;
+        }
         return props.type === placing.type;
     }
 

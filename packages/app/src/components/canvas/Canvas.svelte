@@ -101,7 +101,8 @@
     /** what the components being placed would look like */
     const placingComponents = $derived(
         editor.placing?.components.map((spec) => {
-            const { bounds, ports } = componentShape(spec.props, spec.label);
+            const { props } = spec;
+            const { bounds, ports } = componentShape(props, spec.label);
             return {
                 spec,
                 bounds: { min: add(bounds.min, spec.origin), max: add(bounds.max, spec.origin) },
@@ -111,6 +112,8 @@
                     mesh: undefined,
                     bitsize: undefined,
                 })),
+                input:
+                    props.type === "Pin" && props.is_input ? "0".repeat(props.bitsize) : undefined,
             };
         }) ?? [],
     );
@@ -359,7 +362,13 @@
         }
     }
 
-    function handlePointerUp() {
+    function handlePointerUp(e: PointerEvent) {
+        if (editor.dragging && placingOffset) {
+            editor.dragging = false;
+            commitFocused();
+            editor.place(placingOffset, e.shiftKey);
+            return;
+        }
         const finished = gesture;
         gesture = null;
         switch (finished?.type) {
@@ -637,7 +646,7 @@
 {/snippet}
 
 {#snippet body(
-    { spec, ports }: Pick<ComponentView, "spec" | "ports">,
+    { spec, ports, input }: Pick<ComponentView, "spec" | "ports" | "input">,
     bounds: Bounds,
     editing = false,
 )}
@@ -646,7 +655,7 @@
             props={spec.props}
             label={spec.label}
             {bounds}
-            value={ports[0] && editor.signalOf(ports[0]).value}
+            value={input ?? (ports[0] && editor.signalOf(ports[0]).value)}
             {editing}
         />
     </g>

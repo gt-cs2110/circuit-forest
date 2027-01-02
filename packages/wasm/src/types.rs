@@ -274,6 +274,8 @@ pub struct ComponentView {
     pub spec: ComponentSpec,
     pub bounds: Bounds,
     pub ports: Vec<PortView>,
+    /// The bits an input pin is set to, from most to least significant. Only input pins have this.
+    pub input: Option<String>,
 }
 #[derive(Serialize, Tsify)]
 pub struct PortView {

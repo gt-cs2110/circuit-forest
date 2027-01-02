@@ -242,12 +242,30 @@ fn handle_window_event(window: &WebviewWindow, id: &str) -> tauri::Result<()> {
     }
 }
 
+/// WebKit treats anything under the pointer as hovered when the pressure on a trackpad changes, and
+/// it stays that way if the pointer was being held. Nothing uses pressure, so this ignores it.
+#[cfg(target_os = "macos")]
+fn ignore_pressure() {
+    use objc2_app_kit::{NSEvent, NSEventMask};
+
+    let ignore = block2::RcBlock::new(|_| std::ptr::null_mut());
+    // SAFETY: The handler can return null to discard an event.
+    unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::Pressure, &ignore)
+    };
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![set_menu_enabled])
         .menu(create_menu)
+        .setup(|_| {
+            #[cfg(target_os = "macos")]
+            ignore_pressure();
+            Ok(())
+        })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "exit" => close_windows(app),
             "new-window" => open_window(app),

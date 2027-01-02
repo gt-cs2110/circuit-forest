@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Bounds, ComponentProps, Handedness, Orientation } from "circuitsim-wasm";
     import { BUBBLE_SIZE, GRID_SIZE as G, LINE_HEIGHT } from "@/lib/consts";
-    import { typeName } from "@/lib/display";
+    import { signalColor, typeName } from "@/lib/display";
     import { isHorizontal } from "@/lib/geometry";
     import BitText from "./BitText.svelte";
 
@@ -70,6 +70,16 @@
     };
     const arrows = { North: "↑", East: "→", South: "↓", West: "←" };
     const extensions = { Zero: "0", One: "1", Sign: "sign" };
+
+    /** Pins with 1 bit are filled with the color of their value, like wires. */
+    const pinColor = $derived(
+        props.type === "Pin" && value.length === 1
+            ? signalColor({ value, issue: undefined })
+            : undefined,
+    );
+    const pinTextColor = $derived(
+        pinColor && (value === "1" ? "var(--color-wire-high-foreground)" : "var(--color-white)"),
+    );
 
     const points = (list: [number, number][]) => list.map(([x, y]) => `${x},${y}`).join(" ");
 
@@ -151,7 +161,7 @@
     </text>
 {/snippet}
 
-<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)">
+<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)" stroke-width="1.5">
     {#if props.type === "Gate"}
         {const { body, negated } = $derived(gates[props.kind])}
         <g transform={rotation(props.orientation, w, h)}>
@@ -226,11 +236,17 @@
         <polygon points={tunnel.outline} />
         {@render text(label, tunnel.x, tunnel.y)}
     {:else if props.type === "Constant"}
-        <rect width={w} height={h} />
+        <rect width={w} height={h} fill="var(--color-component-fill-muted)" />
     {:else if props.type === "Probe"}
-        <rect width={w} height={h} rx={G} />
+        <rect width={w} height={h} rx={G} fill="var(--color-component-fill-muted)" />
     {:else if props.type === "Pin"}
-        <rect width={w} height={h} rx={props.is_input ? 0 : G} stroke-width="2" />
+        <rect
+            width={w}
+            height={h}
+            rx={props.is_input ? 0 : G}
+            fill={pinColor}
+            stroke={pinColor && `color-mix(in oklab, ${pinColor}, black 35%)`}
+        />
     {:else if props.type === "Power"}
         <path
             d="M 0 0 H {w} M {w / 2} 0 V {h}"
@@ -281,5 +297,5 @@
 {#if props.type === "Constant"}
     <BitText value={props.value} {width} />
 {:else if props.type === "Probe" || props.type === "Pin"}
-    <BitText {value} {width} />
+    <BitText {value} {width} color={pinTextColor} />
 {/if}

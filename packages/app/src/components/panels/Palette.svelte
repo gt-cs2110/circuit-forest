@@ -1,7 +1,7 @@
 <script lang="ts">
-    import { componentShape } from "circuitsim-wasm";
+    import { componentShape, type ComponentProps } from "circuitsim-wasm";
     import { onMount } from "svelte";
-    import { DOT_RADIUS, GRID_SIZE } from "@/lib/consts";
+    import { DOT_RADIUS, DRAG_THRESHOLD, GRID_SIZE } from "@/lib/consts";
     import { typeName } from "@/lib/display";
     import { editor } from "@/lib/editor.svelte";
     import { isTextField } from "@/lib/focus";
@@ -59,9 +59,31 @@
             finishSearch();
         }
     }
+
+    /** The button being pressed, which starts a drag if the pointer moves. */
+    let pressed: { button: HTMLElement; props: ComponentProps; x: number; y: number } | null = null;
+
+    function handlePointerMove(e: PointerEvent) {
+        if (!pressed || editor.dragging) return;
+        if (Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) < DRAG_THRESHOLD) return;
+        editor.dragging = true;
+        if (!editor.isPlacing(pressed.props)) editor.togglePlacing(pressed.props);
+    }
+    /** The canvas handles this first if something is dropped on it. */
+    function handlePointerUp(e: PointerEvent) {
+        // Releasing on the same button also clicks it, which already stops placing
+        if (editor.dragging && !pressed?.button.contains(e.target as Node)) editor.placing = null;
+        editor.dragging = false;
+        pressed = null;
+    }
 </script>
 
-<svelte:window onkeydown={handleWindowKeyDown} />
+<svelte:window
+    onkeydown={handleWindowKeyDown}
+    onpointermove={handlePointerMove}
+    onpointerup={handlePointerUp}
+    onpointercancel={handlePointerUp}
+/>
 
 <input
     bind:this={input}
@@ -94,6 +116,10 @@
                         ? "border-primary bg-primary/10"
                         : "bg-panel-light hover:border-primary",
                 ]}
+                onpointerdown={(e) => {
+                    if (e.button !== 0) return;
+                    pressed = { button: e.currentTarget, props, x: e.clientX, y: e.clientY };
+                }}
                 onclick={() => editor.togglePlacing(props)}
             >
                 <svg
@@ -101,7 +127,7 @@
                     width={(bounds.max.x - bounds.min.x) * GRID_SIZE}
                     height={(bounds.max.y - bounds.min.y) * GRID_SIZE}
                 >
-                    <ComponentShape {props} {bounds} />
+                    <ComponentShape {props} {bounds} value="0" />
                     {#each ports as port, i (i)}
                         <circle
                             cx={(port.x - bounds.min.x) * GRID_SIZE}

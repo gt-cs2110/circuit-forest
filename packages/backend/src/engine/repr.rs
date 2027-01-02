@@ -284,7 +284,6 @@ impl Circuit<'_> {
     }
 
     /// Sets the input state for the input.
-    #[allow(dead_code)]
     pub(crate) fn set_input(&mut self, key: FunctionKey, value: BitArray) -> Result<(), MismatchedBitsizes> {
         assert!(matches!(circ!(self.graphs).functions[key].func, ComponentFn::Input(_)), "Expected input function");
         self.replace_port(FunctionPort { gate: key, index: 0 }, value)?;
