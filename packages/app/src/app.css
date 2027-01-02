@@ -20,7 +20,7 @@
     --color-canvas-dots: var(--canvas-dots);
     --color-component-fill: var(--component-fill);
     --color-component-stroke: var(--component-stroke);
-    --color-constant-fill: var(--constant-fill);
+    --color-component-fill-muted: var(--component-fill-muted);
     --color-port: var(--port);
 
     --color-primary: var(--primary);
@@ -75,8 +75,8 @@
         --canvas-background: var(--color-zinc-200);
         --canvas-dots: var(--color-zinc-800);
         --component-fill: var(--color-white);
-        --component-stroke: var(--color-zinc-600);
-        --constant-fill: var(--color-zinc-400);
+        --component-stroke: var(--color-zinc-500);
+        --component-fill-muted: var(--color-zinc-300);
 
         --wire-high: var(--color-green-500);
         --wire-high-foreground: var(--color-white);
@@ -100,7 +100,7 @@
         --canvas-dots: var(--color-black);
         --component-fill: var(--color-white);
         --component-stroke: var(--color-black);
-        --constant-fill: var(--color-zinc-400);
+        --component-fill-muted: var(--color-zinc-400);
 
         --wire-high: var(--color-green-500);
         --wire-high-foreground: var(--color-black);
@@ -124,7 +124,7 @@
         --canvas-dots: var(--color-zinc-500);
         --component-fill: var(--color-zinc-200);
         --component-stroke: var(--color-zinc-500);
-        --constant-fill: var(--color-zinc-400);
+        --component-fill-muted: var(--color-zinc-400);
 
         --wire-high: var(--color-green-400);
         --wire-high-foreground: var(--color-black);
@@ -148,7 +148,7 @@
         --canvas-dots: var(--color-zinc-200);
         --component-fill: var(--color-white);
         --component-stroke: var(--color-zinc-500);
-        --constant-fill: var(--color-zinc-400);
+        --component-fill-muted: var(--color-zinc-400);
 
         --wire-high: var(--color-green-400);
         --wire-high-foreground: var(--color-black);

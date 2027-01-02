@@ -118,7 +118,7 @@
     </text>
 {/snippet}
 
-<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)">
+<g fill="var(--color-component-fill)" stroke="var(--color-component-stroke)" stroke-width="1.5">
     {#if props.type === "Gate"}
         {const { body, negated } = $derived(gates[props.kind])}
         <g transform={rotation(props.orientation, w, h)}>
@@ -151,17 +151,16 @@
         <polygon points={tunnel.outline} />
         {@render text(label, tunnel.x, tunnel.y)}
     {:else if props.type === "Constant"}
-        <rect width={w} height={h} fill="var(--color-constant-fill)" />
+        <rect width={w} height={h} fill="var(--color-component-fill-muted)" />
     {:else if props.type === "Probe"}
-        <rect width={w} height={h} rx={G} />
+        <rect width={w} height={h} rx={G} fill="var(--color-component-fill-muted)" />
     {:else if props.type === "Pin"}
         <rect
             width={w}
             height={h}
             rx={props.is_input ? 0 : G}
             fill={pinColor}
-            stroke={pinColor}
-            stroke-width="2"
+            stroke={pinColor && `color-mix(in oklab, ${pinColor}, black 35%)`}
         />
     {:else if props.type === "Power"}
         <path
