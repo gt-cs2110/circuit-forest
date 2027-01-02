@@ -106,6 +106,14 @@ pub enum ComponentProps {
     Gate(func::Gate),
     Not(func::Not),
     TriState(func::TriState),
+    Adder(func::Adder),
+    Subtractor(func::Subtractor),
+    Multiplier(func::Multiplier),
+    Divider(func::Divider),
+    Negator(func::Negator),
+    Comparator(func::Comparator),
+    Shifter(func::Shifter),
+    BitExtender(func::BitExtender),
     Text(func::Text),
     Subcircuit { circuit: CircuitId },
 }
@@ -127,6 +135,14 @@ impl TryFrom<&ComponentProps> for PhysicalComponentEnum {
             ComponentProps::Gate(c) => c.into(),
             ComponentProps::Not(c) => c.into(),
             ComponentProps::TriState(c) => c.into(),
+            ComponentProps::Adder(c) => c.into(),
+            ComponentProps::Subtractor(c) => c.into(),
+            ComponentProps::Multiplier(c) => c.into(),
+            ComponentProps::Divider(c) => c.into(),
+            ComponentProps::Negator(c) => c.into(),
+            ComponentProps::Comparator(c) => c.into(),
+            ComponentProps::Shifter(c) => c.into(),
+            ComponentProps::BitExtender(c) => c.into(),
             ComponentProps::Text(c) => c.into(),
             ComponentProps::Subcircuit { ref circuit } => func::Subcircuit::new(circuit.try_into()?).into(),
         })
@@ -148,6 +164,14 @@ impl From<PhysicalComponentEnum> for ComponentProps {
             PhysicalComponentEnum::Gate(c) => Self::Gate(c),
             PhysicalComponentEnum::Not(c) => Self::Not(c),
             PhysicalComponentEnum::TriState(c) => Self::TriState(c),
+            PhysicalComponentEnum::Adder(c) => Self::Adder(c),
+            PhysicalComponentEnum::Subtractor(c) => Self::Subtractor(c),
+            PhysicalComponentEnum::Multiplier(c) => Self::Multiplier(c),
+            PhysicalComponentEnum::Divider(c) => Self::Divider(c),
+            PhysicalComponentEnum::Negator(c) => Self::Negator(c),
+            PhysicalComponentEnum::Comparator(c) => Self::Comparator(c),
+            PhysicalComponentEnum::Shifter(c) => Self::Shifter(c),
+            PhysicalComponentEnum::BitExtender(c) => Self::BitExtender(c),
             PhysicalComponentEnum::Text(c) => Self::Text(c),
             PhysicalComponentEnum::Subcircuit(c) => Self::Subcircuit { circuit: c.key().into() },
         }
@@ -254,6 +278,8 @@ pub struct ComponentView {
 #[derive(Serialize, Tsify)]
 pub struct PortView {
     pub position: Point,
+    /// What this port is for, unless it's clear from how the component looks.
+    pub name: Option<String>,
     /// Ports and wires with the same mesh are connected, including through tunnels.
     pub mesh: Option<MeshId>,
     /// The bitsize this port needs. Ports which work with any bitsize (e.g., tunnels) don't have this.

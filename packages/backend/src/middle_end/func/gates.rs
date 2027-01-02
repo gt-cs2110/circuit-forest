@@ -125,4 +125,8 @@ impl PhysicalComponent for TriState {
         .into_relative(origin)
         .orient(self.orientation, self.handedness)
     }
+
+    fn port_names(&self) -> Vec<String> {
+        ["Enable", "Input", "Output"].map(String::from).into()
+    }
 }

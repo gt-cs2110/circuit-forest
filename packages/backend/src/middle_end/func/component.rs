@@ -25,6 +25,13 @@ pub trait PhysicalComponent {
     /// meaning that when placed, the locations are relative
     /// to the point the component is placed.
     fn init_bounds(&self, ctx: PhysicalInitContext<'_>) -> RelativeComponentBounds;
+
+    /// The name of each port in the same order as the ports in [`PhysicalComponent::init_bounds`].
+    /// 
+    /// This can be empty if it's clear from how the component looks.
+    fn port_names(&self) -> Vec<String> {
+        vec![]
+    }
 }
 
 macro_rules! component_enum {
@@ -41,6 +48,9 @@ macro_rules! component_enum {
             }
             fn init_bounds(&self, ctx: PhysicalInitContext<'_>) -> RelativeComponentBounds {
                 match self { $(Self::$Variant(c) => PhysicalComponent::init_bounds(c, ctx)),* }
+            }
+            fn port_names(&self) -> Vec<String> {
+                match self { $(Self::$Variant(c) => PhysicalComponent::port_names(c)),* }
             }
         }
 
@@ -101,5 +111,7 @@ component_enum! {
         Text, Subcircuit,
         //Gates
         Gate, Not, TriState,
+        // Arithmetic
+        Adder, Subtractor, Multiplier, Divider, Negator, Comparator, Shifter, BitExtender,
     }
 }
