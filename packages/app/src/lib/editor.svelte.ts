@@ -24,7 +24,7 @@ import { probeBounds, toggleableBits, type Signal } from "./display";
 import { openFile, saveFile } from "./files";
 import { isTextField } from "./focus";
 import { add, keepOnCanvas, minPoint, wireId, type WireId } from "./geometry";
-import { withBitsize } from "./palette";
+import { getBitsize, withBitsize } from "./palette";
 
 const floating: Signal = { value: "", issue: undefined };
 
@@ -432,7 +432,7 @@ class Editor {
             origin: { x: 0, y: 0 },
             label: "",
             labelLocation: "North",
-            props: withBitsize(props, this.defaultBitsize),
+            props: withBitsize(props, Math.max(getBitsize(props) ?? 1, this.defaultBitsize)),
         };
         this.placing = { components: [component], wires: [] };
     }

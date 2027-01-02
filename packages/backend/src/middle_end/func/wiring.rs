@@ -154,10 +154,16 @@ impl PhysicalComponent for Splitter {
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
         let bitsize = i32::from(self.bitsize.get());
         let mut ports = vec![(0, 0)];
-        ports.extend((1..=bitsize).map(|i| (2 * i, 2)));
+        ports.extend((1..=bitsize).rev().map(|i| (2, -2 * i)));
 
-        RelativeComponentBounds::new((bitsize * 2, 2), ports)
+        RelativeComponentBounds { bounds: [(0, -2 * bitsize), (2, 0)], ports }
             .orient(self.orientation, self.handedness)
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        let mut names = vec!["All bits".to_string()];
+        names.extend((0..self.bitsize.get()).map(|i| format!("Bit {i}")));
+        names
     }
 }
 

@@ -115,6 +115,22 @@
 
     const opposite = { East: "West", West: "East", North: "South", South: "North" } as const;
 
+    const splitter = $derived.by(() => {
+        if (props.type !== "Splitter") return "";
+        const { bitsize, orientation, handedness } = props;
+        // Starts facing east with the joined port in the top left
+        const point = (x: number, y: number) => {
+            if (orientation === "West" || orientation === "North") x = 2 - x;
+            if (handedness === "DownRight") y = 2 * bitsize - y;
+            return isHorizontal(orientation) ? `${x * G} ${y * G}` : `${y * G} ${x * G}`;
+        };
+        const bits = Array.from({ length: bitsize }, (_, i) => 2 * (i + 1));
+        return [
+            `M ${point(0, 0)} L ${point(1, 1)} L ${point(1, 2 * bitsize)}`,
+            ...bits.map((y) => `M ${point(1, y)} L ${point(2, y)}`),
+        ].join(" ");
+    });
+
     const tunnel = $derived.by(() => {
         if (props.type !== "Tunnel") return { outline: "", x: 0, y: 0 };
         const tip = G / 2;
@@ -149,13 +165,14 @@
     </text>
 {/snippet}
 
-{#snippet mark(content: string, { x, y }: { x: number; y: number })}
+{#snippet mark(content: string, { x, y }: { x: number; y: number }, color = "var(--color-black)")}
     <text
         {x}
         {y}
         text-anchor="middle"
+        fill={color}
         stroke="none"
-        class="pointer-events-none translate-y-[0.5cap] fill-black font-mono text-xxs select-none"
+        class="pointer-events-none translate-y-[0.5cap] font-mono text-xxs select-none"
     >
         {content}
     </text>
@@ -186,12 +203,20 @@
         <g transform={rotation(props.orientation, w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
-        {@render mark("0", firstPort(opposite[props.orientation], props.handedness))}
+        {@render mark(
+            "0",
+            firstPort(opposite[props.orientation], props.handedness),
+            "var(--color-component-stroke)",
+        )}
     {:else if props.type === "Demux" || props.type === "Decoder"}
         <g transform={rotation(opposite[props.orientation], w, h)}>
             <polygon points={trapezoid(props.orientation)} />
         </g>
-        {@render mark("0", firstPort(props.orientation, props.handedness))}
+        {@render mark(
+            "0",
+            firstPort(props.orientation, props.handedness),
+            "var(--color-component-stroke)",
+        )}
     {:else if
         props.type === "Adder" ||
         props.type === "Subtractor" ||
@@ -232,6 +257,14 @@
             { x: w / 2, y: h / 2 },
         )}
         {@render mark("extend", { x: w / 2, y: h - 9 })}
+    {:else if props.type === "Splitter"}
+        <path
+            d={splitter}
+            fill="none"
+            stroke="var(--color-wire-multi)"
+            stroke-width="3"
+            stroke-linecap="square"
+        />
     {:else if props.type === "Tunnel"}
         <polygon points={tunnel.outline} />
         {@render text(label, tunnel.x, tunnel.y)}
@@ -288,7 +321,7 @@
             {/if}
         </g>
     {:else}
-        <!-- TODO: splitter -->
+        <!-- TODO: subcircuit -->
         <rect width={w} height={h} />
         {@render text(typeName(props)[0], w / 2, h / 2)}
     {/if}

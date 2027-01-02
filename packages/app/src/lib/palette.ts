@@ -21,6 +21,7 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             { type: "Pin", is_input: false, bitsize, orientation: "West" },
             { type: "Constant", value: "0", orientation },
             { type: "Probe", orientation: "South" },
+            { type: "Splitter", bitsize: 2, orientation, handedness: "TopLeft" },
             { type: "Tunnel", orientation },
             { type: "Power" },
             { type: "Ground" },
