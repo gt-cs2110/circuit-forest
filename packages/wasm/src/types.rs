@@ -266,6 +266,8 @@ pub struct ComponentView {
 #[derive(Serialize, Tsify)]
 pub struct PortView {
     pub position: Point,
+    /// What this port is for, unless it's clear from how the component looks.
+    pub name: Option<String>,
     /// Ports and wires with the same mesh are connected, including through tunnels.
     pub mesh: Option<MeshId>,
     /// The bitsize this port needs. Ports which work with any bitsize (e.g., tunnels) don't have this.

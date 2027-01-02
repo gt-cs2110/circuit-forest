@@ -51,6 +51,13 @@ impl PhysicalComponent for Mux {
             .into_relative(origin)
             .orient(self.orientation, self.handedness)
     }
+
+    fn port_names(&self) -> Vec<String> {
+        let mut names = vec!["Selector".to_string()];
+        names.extend((0..func::Mux::n_inputs_from(self.selsize)).map(|i| format!("Input {i}")));
+        names.push("Output".to_string());
+        names
+    }
 }
 
 /// A demultiplexer (demux) component.
@@ -98,6 +105,12 @@ impl PhysicalComponent for Demux {
             .into_relative(origin)
             .orient(self.orientation, self.handedness)
     }
+
+    fn port_names(&self) -> Vec<String> {
+        let mut names = vec!["Selector".to_string(), "Input".to_string()];
+        names.extend((0..func::Demux::n_outputs_from(self.selsize)).map(|i| format!("Output {i}")));
+        names
+    }
 }
 
 /// A decoder component.
@@ -142,6 +155,12 @@ impl PhysicalComponent for Decoder {
         AbsoluteComponentBounds::new((width, height), ports)
             .into_relative(origin)
             .orient(self.orientation, self.handedness)
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        let mut names = vec!["Selector".to_string()];
+        names.extend((0..func::Decoder::n_outputs_from(self.selsize)).map(|i| format!("Output {i}")));
+        names
     }
 }
 

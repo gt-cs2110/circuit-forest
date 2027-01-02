@@ -45,8 +45,11 @@ impl PhysicalComponent for Adder {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        // A, B, carry in, carry out, sum
         bounds([LEFT_TOP, LEFT_BOTTOM, TOP, BOTTOM, RIGHT], self.orientation)
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        ["A", "B", "Carry in", "Carry out", "Sum"].map(String::from).into()
     }
 }
 
@@ -78,8 +81,11 @@ impl PhysicalComponent for Subtractor {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        // A, B, borrow in, borrow out, difference
         bounds([LEFT_TOP, LEFT_BOTTOM, TOP, BOTTOM, RIGHT], self.orientation)
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        ["A", "B", "Borrow in", "Borrow out", "Difference"].map(String::from).into()
     }
 }
 
@@ -114,8 +120,11 @@ impl PhysicalComponent for Multiplier {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        // A, B, carry in, product, upper bits of the product
         bounds([LEFT_TOP, LEFT_BOTTOM, TOP, RIGHT, BOTTOM], self.orientation)
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        ["A", "B", "Carry in", "Product", "Upper bits of product"].map(String::from).into()
     }
 }
 
@@ -150,7 +159,10 @@ impl PhysicalComponent for Divider {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        // Dividend, divisor, upper bits of the dividend, quotient, remainder
         bounds([LEFT_TOP, LEFT_BOTTOM, TOP, RIGHT, BOTTOM], self.orientation)
+    }
+
+    fn port_names(&self) -> Vec<String> {
+        ["Dividend", "Divisor", "Upper bits of dividend", "Quotient", "Remainder"].map(String::from).into()
     }
 }
