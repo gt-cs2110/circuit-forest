@@ -8,24 +8,24 @@
         oncommit,
     }: {
         bitsize: number;
-        value: Splitter["bitOutputs"];
-        oncommit: (value: Splitter["bitOutputs"]) => void;
+        value: Splitter["bitFanouts"];
+        oncommit: (value: Splitter["bitFanouts"]) => void;
     } = $props();
 
     const COLUMNS = 8;
 
     // Skipped bits at the end aren't included in the value
-    const bitOutputs = $derived(Array.from({ length: bitsize }, (_, bit) => value[bit]));
+    const bitFanouts = $derived(Array.from({ length: bitsize }, (_, bit) => value[bit]));
     const bits = $derived(Array.from({ length: bitsize }, (_, i) => bitsize - 1 - i));
     const columns = $derived(Math.min(bitsize, COLUMNS));
 
     /** Whether a bit is in a different group than the one above it. */
-    const isCut = (bit: number) => bitOutputs[bit] !== bitOutputs[bit + 1];
+    const isCut = (bit: number) => bitFanouts[bit] !== bitFanouts[bit + 1];
     /** Whether there's anything to split or join between a bit and the one above it. */
     const canToggle = (bit: number) =>
         bit >= 0 &&
         bit < bitsize - 1 &&
-        (bitOutputs[bit] !== undefined || bitOutputs[bit + 1] !== undefined);
+        (bitFanouts[bit] !== undefined || bitFanouts[bit + 1] !== undefined);
 </script>
 
 <!-- The text field can be used with a keyboard -->
@@ -36,7 +36,7 @@
             tabindex="-1"
             aria-label="{isCut(bit) ? 'Join' : 'Split'} bits {bit + 1} and {bit}"
             class={["group absolute inset-y-0 z-10 flex cursor-pointer", position]}
-            onclick={() => oncommit(toggleCut(bitOutputs, bit))}
+            onclick={() => oncommit(toggleCut(bitFanouts, bit))}
         >
             <span
                 class={[
@@ -55,7 +55,7 @@
     style:grid-template-columns="repeat({columns}, 1fr)"
 >
     {#each bits as bit (bit)}
-        {const skipped = $derived(bitOutputs[bit] === undefined)}
+        {const skipped = $derived(bitFanouts[bit] === undefined)}
         {const start = $derived(bit === bitsize - 1 || isCut(bit))}
         {const end = $derived(bit === 0 || isCut(bit - 1))}
         {const rowStart = $derived(bit % COLUMNS === COLUMNS - 1)}

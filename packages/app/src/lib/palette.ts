@@ -1,5 +1,5 @@
 import type { ComponentProps, Gate } from "circuitsim-wasm";
-import { countOutputs, splitEvenly } from "./splitter";
+import { countFanouts, splitEvenly } from "./splitter";
 
 export const gateKinds = [
     "And",
@@ -25,7 +25,7 @@ export const palette: { category: string; items: ComponentProps[] }[] = [
             {
                 type: "Splitter",
                 bitsize: 2,
-                bitOutputs: splitEvenly(2, 2),
+                bitFanouts: splitEvenly(2, 2),
                 orientation,
                 handedness: "TopLeft",
             },
@@ -80,9 +80,9 @@ export function withBitsize(props: ComponentProps, bitsize: number): ComponentPr
         return { ...props, value: props.value.padStart(bitsize, "0").slice(-bitsize) };
     }
     if (props.type === "Splitter") {
-        const outputs = countOutputs(props.bitOutputs);
-        const bitOutputs = splitEvenly(bitsize, outputs === props.bitsize ? bitsize : outputs);
-        return { ...props, bitsize, bitOutputs };
+        const fanouts = countFanouts(props.bitFanouts);
+        const bitFanouts = splitEvenly(bitsize, fanouts === props.bitsize ? bitsize : fanouts);
+        return { ...props, bitsize, bitFanouts };
     }
     return "bitsize" in props ? { ...props, bitsize } : props;
 }

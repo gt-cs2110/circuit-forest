@@ -125,10 +125,10 @@
             if (handedness === "DownRight") y = length - y;
             return isHorizontal(orientation) ? `${x * G} ${y * G}` : `${y * G} ${x * G}`;
         };
-        const outputs = Array.from({ length: length / 2 }, (_, i) => 2 * (i + 1));
+        const fanouts = Array.from({ length: length / 2 }, (_, i) => 2 * (i + 1));
         return [
             `M ${point(0, 0)} L ${point(1, 1)} L ${point(1, length)}`,
-            ...outputs.map((y) => `M ${point(1, y)} L ${point(2, y)}`),
+            ...fanouts.map((y) => `M ${point(1, y)} L ${point(2, y)}`),
         ].join(" ");
     });
 

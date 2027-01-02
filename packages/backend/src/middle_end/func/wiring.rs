@@ -123,20 +123,20 @@ impl PhysicalComponent for Ground {
     }
 }
 
-/// The split port that each bit of a splitter goes to, starting from the lowest bit.
+/// The fanout that each bit of a splitter goes to, starting from the lowest bit.
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
 #[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature="serde", serde(from="Vec<Option<u8>>", into="Vec<Option<u8>>"))]
-struct BitOutputs([Option<u8>; 64]);
-impl From<Vec<Option<u8>>> for BitOutputs {
-    fn from(outputs: Vec<Option<u8>>) -> Self {
-        Self(std::array::from_fn(|i| outputs.get(i).copied().flatten().filter(|&o| o < 64)))
+struct BitFanouts([Option<u8>; 64]);
+impl From<Vec<Option<u8>>> for BitFanouts {
+    fn from(fanouts: Vec<Option<u8>>) -> Self {
+        Self(std::array::from_fn(|i| fanouts.get(i).copied().flatten().filter(|&f| f < 64)))
     }
 }
-impl From<BitOutputs> for Vec<Option<u8>> {
-    fn from(BitOutputs(outputs): BitOutputs) -> Self {
-        let len = outputs.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
-        outputs[..len].to_vec()
+impl From<BitFanouts> for Vec<Option<u8>> {
+    fn from(BitFanouts(fanouts): BitFanouts) -> Self {
+        let len = fanouts.iter().rposition(Option::is_some).map_or(0, |i| i + 1);
+        fanouts[..len].to_vec()
     }
 }
 
@@ -149,33 +149,33 @@ pub struct Splitter {
     #[cfg_attr(feature="ts", tsify(type="number"))]
     bitsize: BitSize,
     #[cfg_attr(feature="ts", tsify(type="(number | undefined)[]"))]
-    bit_outputs: BitOutputs,
+    bit_fanouts: BitFanouts,
     orientation: Orientation,
     handedness: Handedness
 }
 impl Splitter {
     /// Creates a new instance of the splitter with specified bitsize,
-    /// and the split port that each bit goes to (starting from the lowest bit).
-    pub fn new(bitsize: u8, bit_outputs: Vec<Option<u8>>, orientation: Orientation, handedness: Handedness) -> Self {
+    /// and the fanout that each bit goes to (starting from the lowest bit).
+    pub fn new(bitsize: u8, bit_fanouts: Vec<Option<u8>>, orientation: Orientation, handedness: Handedness) -> Self {
         Self {
             bitsize: BitSize::new_clamped(bitsize),
-            bit_outputs: bit_outputs.into(),
+            bit_fanouts: bit_fanouts.into(),
             orientation,
             handedness
         }
     }
 
-    fn bit_outputs(&self) -> &[Option<u8>] {
-        &self.bit_outputs.0[..usize::from(self.bitsize.get())]
+    fn bit_fanouts(&self) -> &[Option<u8>] {
+        &self.bit_fanouts.0[..usize::from(self.bitsize.get())]
     }
 
-    fn n_outputs(&self) -> u8 {
-        self.bit_outputs().iter().flatten().max().map_or(1, |o| o + 1)
+    fn n_fanouts(&self) -> u8 {
+        self.bit_fanouts().iter().flatten().max().map_or(1, |f| f + 1)
     }
 }
 impl PhysicalComponent for Splitter {
     fn init_engine(&self) -> Option<func::ComponentFn> {
-        Some(func::Splitter::new(self.bitsize.get(), self.n_outputs(), self.bit_outputs().iter().copied()).into())
+        Some(func::Splitter::new(self.bitsize.get(), self.n_fanouts(), self.bit_fanouts().iter().copied()).into())
     }
 
     fn component_name(&self) -> &'static str {
@@ -183,20 +183,20 @@ impl PhysicalComponent for Splitter {
     }
 
     fn init_bounds(&self, _: PhysicalInitContext<'_>) -> RelativeComponentBounds {
-        let n_outputs = i32::from(self.n_outputs());
+        let n_fanouts = i32::from(self.n_fanouts());
         let mut ports = vec![(0, 0)];
-        ports.extend((1..=n_outputs).rev().map(|i| (2, -2 * i)));
+        ports.extend((1..=n_fanouts).rev().map(|i| (2, -2 * i)));
 
-        RelativeComponentBounds { bounds: [(0, -2 * n_outputs), (2, 0)], ports }
+        RelativeComponentBounds { bounds: [(0, -2 * n_fanouts), (2, 0)], ports }
             .orient(self.orientation, self.handedness)
     }
 
     fn port_names(&self) -> Vec<String> {
         let mut names = vec!["All bits".to_string()];
-        names.extend((0..self.n_outputs()).map(|output| {
+        names.extend((0..self.n_fanouts()).map(|fanout| {
             // Ranges of bits from highest to lowest
             let mut ranges: Vec<(usize, usize)> = vec![];
-            for (bit, _) in self.bit_outputs().iter().enumerate().rev().filter(|&(_, &o)| o == Some(output)) {
+            for (bit, _) in self.bit_fanouts().iter().enumerate().rev().filter(|&(_, &f)| f == Some(fanout)) {
                 match ranges.last_mut() {
                     Some((_, low)) if *low == bit + 1 => *low = bit,
                     _ => ranges.push((bit, bit)),
@@ -299,8 +299,8 @@ mod tests {
 
     #[test]
     fn splitter_port_names() {
-        let outputs = [Some(0), Some(0), Some(1), None, Some(0), Some(0), Some(0)];
-        let splitter = Splitter::new(7, outputs.into(), Orientation::East, Handedness::TopLeft);
+        let fanouts = [Some(0), Some(0), Some(1), None, Some(0), Some(0), Some(0)];
+        let splitter = Splitter::new(7, fanouts.into(), Orientation::East, Handedness::TopLeft);
         assert_eq!(splitter.port_names(), ["All bits", "Bits 6:4, 1:0", "Bit 2"]);
     }
 }

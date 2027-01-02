@@ -15,7 +15,7 @@
     import { isHorizontal } from "@/lib/geometry";
     import { gateKinds, getBitsize, withBitsize } from "@/lib/palette";
     import { settings } from "@/lib/settings.svelte";
-    import { countOutputs, formatOutputs, parseOutputs, splitEvenly } from "@/lib/splitter";
+    import { countFanouts, formatFanouts, parseFanouts, splitEvenly } from "@/lib/splitter";
     import BitGroups from "../fields/BitGroups.svelte";
     import Checkbox from "../fields/Checkbox.svelte";
     import NumberField from "../fields/NumberField.svelte";
@@ -72,11 +72,11 @@
     const kind = $derived(common((p) => (p.type === "Gate" ? p.kind : undefined)));
     const bitsize = $derived(common(getBitsize));
     const selsize = $derived(common((p) => ("selsize" in p ? p.selsize : undefined)));
-    const outputs = $derived(
-        common((p) => (p.type === "Splitter" ? countOutputs(p.bitOutputs) : undefined)),
+    const fanouts = $derived(
+        common((p) => (p.type === "Splitter" ? countFanouts(p.bitFanouts) : undefined)),
     );
-    const outputBits = $derived(
-        common((p) => (p.type === "Splitter" ? formatOutputs(p.bitOutputs) : undefined)),
+    const fanoutBits = $derived(
+        common((p) => (p.type === "Splitter" ? formatFanouts(p.bitFanouts) : undefined)),
     );
     const minBitsize = $derived(Math.min(...specs.map((s) => getBitsize(s.props) ?? 64)));
     const signedness = $derived(common((p) => ("signedness" in p ? p.signedness : undefined)));
@@ -138,10 +138,10 @@
     });
     const isConstant = $derived(specs.every((s) => s.props.type === "Constant"));
 
-    function setOutputBits(input: string) {
+    function setFanoutBits(input: string) {
         try {
-            const bitOutputs = parseOutputs(input, minBitsize);
-            editor.updateSelectedProps((p) => (p.type === "Splitter" ? { ...p, bitOutputs } : p));
+            const bitFanouts = parseFanouts(input, minBitsize);
+            editor.updateSelectedProps((p) => (p.type === "Splitter" ? { ...p, bitFanouts } : p));
         } catch (e) {
             editor.showError(e);
         }
@@ -377,43 +377,43 @@
             {/if}
         </div>
     {/if}
-    {#if outputs}
+    {#if fanouts}
         <div class="space-y-2 px-4 py-3">
             <NumberField
-                label="Outputs"
-                value={outputs.value}
+                label="Fanouts"
+                value={fanouts.value}
                 min={1}
                 max={minBitsize}
-                oncommit={(outputs) =>
+                oncommit={(fanouts) =>
                     editor.updateSelectedProps((p) =>
                         p.type === "Splitter"
-                            ? { ...p, bitOutputs: splitEvenly(p.bitsize, outputs) }
+                            ? { ...p, bitFanouts: splitEvenly(p.bitsize, fanouts) }
                             : p,
                     )
                 }
             />
             {#if
-                outputBits?.value !== undefined &&
+                fanoutBits?.value !== undefined &&
                 bitsize?.value !== undefined &&
                 specs[0].props.type === "Splitter"
             }
                 <BitGroups
                     bitsize={bitsize.value}
-                    value={specs[0].props.bitOutputs}
-                    oncommit={(bitOutputs) =>
+                    value={specs[0].props.bitFanouts}
+                    oncommit={(bitFanouts) =>
                         editor.updateSelectedProps((p) =>
-                            p.type === "Splitter" ? { ...p, bitOutputs } : p,
+                            p.type === "Splitter" ? { ...p, bitFanouts } : p,
                         )
                     }
                 />
             {/if}
-            {#if outputBits}
+            {#if fanoutBits}
                 <TextField
-                    label="Output Bits"
-                    value={outputBits.value}
+                    label="Fanout Bits"
+                    value={fanoutBits.value}
                     mono
                     stacked
-                    oncommit={setOutputBits}
+                    oncommit={setFanoutBits}
                 />
             {/if}
         </div>
