@@ -467,6 +467,7 @@ impl Component for Comparator {
 
 /// Extension type for bit extender
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum ExtensionType {
     /// pad with 0
     Zero,

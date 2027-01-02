@@ -112,6 +112,6 @@ component_enum! {
         //Gates
         Gate, Not, TriState,
         // Arithmetic
-        Adder, Subtractor, Multiplier, Divider,
+        Adder, Subtractor, Multiplier, Divider, Negator, Comparator, Shifter, BitExtender,
     }
 }

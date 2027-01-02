@@ -110,6 +110,10 @@ pub enum ComponentProps {
     Subtractor(func::Subtractor),
     Multiplier(func::Multiplier),
     Divider(func::Divider),
+    Negator(func::Negator),
+    Comparator(func::Comparator),
+    Shifter(func::Shifter),
+    BitExtender(func::BitExtender),
     Text(func::Text),
     Subcircuit { circuit: CircuitId },
 }
@@ -135,6 +139,10 @@ impl TryFrom<&ComponentProps> for PhysicalComponentEnum {
             ComponentProps::Subtractor(c) => c.into(),
             ComponentProps::Multiplier(c) => c.into(),
             ComponentProps::Divider(c) => c.into(),
+            ComponentProps::Negator(c) => c.into(),
+            ComponentProps::Comparator(c) => c.into(),
+            ComponentProps::Shifter(c) => c.into(),
+            ComponentProps::BitExtender(c) => c.into(),
             ComponentProps::Text(c) => c.into(),
             ComponentProps::Subcircuit { ref circuit } => func::Subcircuit::new(circuit.try_into()?).into(),
         })
@@ -160,6 +168,10 @@ impl From<PhysicalComponentEnum> for ComponentProps {
             PhysicalComponentEnum::Subtractor(c) => Self::Subtractor(c),
             PhysicalComponentEnum::Multiplier(c) => Self::Multiplier(c),
             PhysicalComponentEnum::Divider(c) => Self::Divider(c),
+            PhysicalComponentEnum::Negator(c) => Self::Negator(c),
+            PhysicalComponentEnum::Comparator(c) => Self::Comparator(c),
+            PhysicalComponentEnum::Shifter(c) => Self::Shifter(c),
+            PhysicalComponentEnum::BitExtender(c) => Self::BitExtender(c),
             PhysicalComponentEnum::Text(c) => Self::Text(c),
             PhysicalComponentEnum::Subcircuit(c) => Self::Subcircuit { circuit: c.key().into() },
         }
