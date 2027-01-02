@@ -297,7 +297,7 @@ impl Component for Divider {
             // Inputs
             (PortProperties { ty: PortType::Input, bitsize: self.bitsize.get() }, 3),
             // Outputs
-            (PortProperties { ty: PortType::Input, bitsize: self.bitsize.get() }, 2),
+            (PortProperties { ty: PortType::Output, bitsize: self.bitsize.get() }, 2),
         ])
     }
 
@@ -350,8 +350,8 @@ impl Component for Divider {
                 };
                 let sb = sign_extend_128(u128::from(b), self.bitsize.get());
 
-                let div = sa / sb;
-                let rem = sa % sb;
+                let div = sa.wrapping_div(sb);
+                let rem = sa.wrapping_rem(sb);
                 vec![
                     PortUpdate { index: 3, value: BitArray::from_bits(div as u64, self.bitsize.get()) },
                     PortUpdate { index: 4, value: BitArray::from_bits(rem as u64, self.bitsize.get()) },
@@ -400,6 +400,7 @@ impl Component for Negator {
 
 /// Signedness for integers, used for certain operations that differ between signedness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature="serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SignType {
     /// Two's complement.
     TwosComplement,
@@ -881,6 +882,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn test_divider_2c_overflow() {
+        // The quotient of -2^127 / -1 doesn't fit in 128 bits.
+        let min = BitArray::from_bits(1 << 63, 64);
+        let updates = Divider::new(64, SignType::TwosComplement).run(RunContext {
+            graphs: &Default::default(),
+            old_ports: &[bitarr![Z; 64]; 5],
+            new_ports: &[bitarr![0; 64], bitarr![1; 64], min, bitarr![Z; 64], bitarr![Z; 64]],
+            inner_state: None,
+        });
+
+        assert_eq!(updates, vec![
+            PortUpdate { index: 3, value: bitarr![0; 64] },
+            PortUpdate { index: 4, value: bitarr![0; 64] },
+        ]);
     }
 
     #[test]
